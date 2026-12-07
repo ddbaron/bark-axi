@@ -38,7 +38,7 @@ npx skills add ddbaron/bark-axi --skill bark-axi
 Save your device key to `~/.config/bark-axi/config.json` (created atomically with `0600` permissions inside a `0700` directory). Piping via stdin keeps the key out of shell history and process listings:
 
 ```sh
-printf '%s' '<your-device-key>' | bark-axi config --device-key-stdin
+read -r -s KEY; printf '%s' "$KEY" | bark-axi config --device-key-stdin; unset KEY
 ```
 
 Check configuration and server reachability without sending a push:
@@ -61,7 +61,7 @@ Bark supports client-side AES encryption so neither the Bark server nor APNs can
 2. Store the same key in `bark-axi`:
 
 ```sh
-printf '%s' '<your-16-24-or-32-character-ascii-key>' | bark-axi config --encryption-key-stdin
+read -r -s AES_KEY; printf '%s' "$AES_KEY" | bark-axi config --encryption-key-stdin; unset AES_KEY
 ```
 
 `bark-axi` generates a fresh random 16-character IV for every push and sends it alongside `ciphertext`.

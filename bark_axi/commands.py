@@ -43,6 +43,23 @@ def _has_whitespace_or_controls(value: str) -> bool:
     return any(ch.isspace() or unicodedata.category(ch).startswith("C") for ch in value)
 
 
+def _validate_http_url(parts: urllib.parse.SplitResult, flag_name: str) -> None:
+    try:
+        hostname = parts.hostname
+        port = parts.port
+    except ValueError:
+        raise usage_error(
+            f"Invalid URL for {flag_name}.",
+            f"Provide a valid URL without spaces or control characters for {flag_name}.",
+        ) from None
+    if not hostname or (port is not None and not 1 <= port <= 65535):
+        raise usage_error(
+            f"Invalid URL for {flag_name}: must include a valid host and port.",
+            f"Pass a URL with a host and optional port 1-65535, "
+            f"for example https://example.com, to {flag_name}.",
+        )
+
+
 def _validate_url(raw: str, flag_name: str, *, http_only: bool) -> str:
     value = raw.strip()
     if not value or _has_whitespace_or_controls(value):
@@ -52,29 +69,27 @@ def _validate_url(raw: str, flag_name: str, *, http_only: bool) -> str:
         )
     try:
         parts = urllib.parse.urlsplit(value)
-        scheme = parts.scheme.lower()
     except ValueError:
         raise usage_error(
             f"Invalid URL for {flag_name}.",
             f"Provide a valid URL without spaces or control characters for {flag_name}.",
         ) from None
+    scheme = parts.scheme.lower()
     if http_only:
-        if scheme not in ("https", "http") or not parts.netloc:
+        if scheme not in ("https", "http"):
             raise usage_error(
                 f"Invalid URL for {flag_name}: must be an http:// or https:// URL.",
                 f"Pass an http:// or https:// image URL to {flag_name}.",
             )
+        _validate_http_url(parts, flag_name)
     else:
         if not scheme:
             raise usage_error(
                 f"Invalid URL for {flag_name}: missing URL scheme.",
                 f"Pass a full URL with scheme (e.g. https://... or app://...) to {flag_name}.",
             )
-        if scheme in ("https", "http") and not parts.netloc:
-            raise usage_error(
-                f"Invalid URL for {flag_name}: must include a host.",
-                f"Pass a URL with a host, for example https://example.com, to {flag_name}.",
-            )
+        if scheme in ("https", "http"):
+            _validate_http_url(parts, flag_name)
     return value
 
 

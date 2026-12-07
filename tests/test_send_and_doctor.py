@@ -173,6 +173,46 @@ def test_send_validation_errors(
     assert "No Bark device key" in str(decode_toon(missing_key.stdout)["error"])
 
 
+@pytest.mark.parametrize("flag", ["--url", "--icon"])
+@pytest.mark.parametrize(
+    "value",
+    [
+        "https://:443/x",
+        "http://@/x",
+        "https://example.com:abc/",
+        "https://example.com:99999/",
+    ],
+)
+def test_send_rejects_malformed_http_urls(
+    run_cli: Callable[..., subprocess.CompletedProcess[str]],
+    flag: str,
+    value: str,
+) -> None:
+    proc = run_cli("send", flag, value, "hello")
+    assert proc.returncode == 2
+    assert flag in str(decode_toon(proc.stdout)["error"])
+
+
+def test_send_accepts_http_url_with_port(
+    fake_bark: FakeBarkServer,
+    run_cli: Callable[..., subprocess.CompletedProcess[str]],
+) -> None:
+    proc = run_cli(
+        "send",
+        "--url",
+        "https://example.com:8443/x",
+        "hello",
+        env_overrides={
+            "BARK_AXI_SERVER": fake_bark.url,
+            "BARK_AXI_DEVICE_KEY": "url-port-key",
+        },
+    )
+    assert proc.returncode == 0
+    request_body = fake_bark.state.requests[0].body_json
+    assert request_body is not None
+    assert request_body["url"] == "https://example.com:8443/x"
+
+
 def test_send_accepts_custom_url_scheme(
     fake_bark: FakeBarkServer,
     run_cli: Callable[..., subprocess.CompletedProcess[str]],

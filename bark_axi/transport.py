@@ -147,16 +147,19 @@ def _remaining(deadline: float) -> float:
 
 
 def _connect(endpoint: ServerEndpoint, deadline: float) -> http.client.HTTPConnection:
+    host = endpoint.host
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
     remaining = _remaining(deadline)
     if endpoint.scheme == "https":
         conn: http.client.HTTPConnection = http.client.HTTPSConnection(
-            endpoint.host,
+            host,
             endpoint.port,
             timeout=remaining,
             context=ssl.create_default_context(),
         )
     else:
-        conn = http.client.HTTPConnection(endpoint.host, endpoint.port, timeout=remaining)
+        conn = http.client.HTTPConnection(host, endpoint.port, timeout=remaining)
     try:
         conn.connect()
     except BaseException:
