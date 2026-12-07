@@ -32,27 +32,22 @@ class EncryptedEnvelope:
 
 
 def validate_encryption_key(key: str, source_label: str) -> str:
-    """Validate key UTF-8 byte length and return the corresponding AES algorithm name."""
-    raw = key.encode("utf-8")
+    """Validate key ASCII character length and return the AES algorithm name."""
+    try:
+        raw = key.encode("ascii")
+    except UnicodeEncodeError:
+        raise failure(
+            f"Encryption key from {source_label} must contain only ASCII characters.",
+            "Use an AES key of exactly 16, 24, or 32 ASCII characters.",
+        ) from None
     algorithm = AES_KEY_SIZES.get(len(raw))
     if algorithm is None:
         raise failure(
-            f"Encryption key from {source_label} has invalid length ({len(raw)} bytes).",
-            "Use an AES key of exactly 16 bytes (AES-128), 24 bytes (AES-192), "
-            "or 32 bytes (AES-256) in UTF-8.",
+            f"Encryption key from {source_label} has invalid length ({len(raw)} characters).",
+            "Use an AES key of exactly 16 characters (AES-128), 24 characters (AES-192), "
+            "or 32 characters (AES-256) in ASCII.",
         )
     return algorithm
-
-
-def validate_encryption_iv(iv: str, source_label: str) -> None:
-    """Validate IV UTF-8 byte length (must be exactly 16 bytes for AES-CBC)."""
-    raw = iv.encode("utf-8")
-    if len(raw) != AES_IV_SIZE:
-        raise failure(
-            f"Encryption IV from {source_label} has invalid length ({len(raw)} bytes).",
-            "Use an IV of exactly 16 UTF-8 bytes, or clear the static IV to generate "
-            "a random 16-character IV per push.",
-        )
 
 
 def generate_iv() -> str:
@@ -60,18 +55,13 @@ def generate_iv() -> str:
     return "".join(secrets.choice(_IV_ALPHABET) for _ in range(AES_IV_SIZE))
 
 
-def encrypt_payload(
-    payload: Mapping[str, object],
-    key: str,
-    iv: str | None = None,
-) -> EncryptedEnvelope:
+def encrypt_payload(payload: Mapping[str, object], key: str) -> EncryptedEnvelope:
     """Encrypt a Bark notification payload dict using AES-CBC with PKCS7 padding."""
     algorithm = validate_encryption_key(key, "configuration")
-    effective_iv = generate_iv() if iv is None else iv
-    validate_encryption_iv(effective_iv, "configuration")
+    iv = generate_iv()
 
-    key_bytes = key.encode("utf-8")
-    iv_bytes = effective_iv.encode("utf-8")
+    key_bytes = key.encode("ascii")
+    iv_bytes = iv.encode("ascii")
     plaintext = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
     padder = padding.PKCS7(algorithms.AES.block_size).padder()
@@ -82,13 +72,12 @@ def encrypt_payload(
     raw_ciphertext = encryptor.update(padded) + encryptor.finalize()
 
     encoded = base64.b64encode(raw_ciphertext).decode("ascii")
-    return EncryptedEnvelope(ciphertext=encoded, iv=effective_iv, algorithm=algorithm)
+    return EncryptedEnvelope(ciphertext=encoded, iv=iv, algorithm=algorithm)
 
 
 def decrypt_payload(ciphertext_b64: str, key: str, iv: str) -> dict[str, object]:
     """Decrypt a Bark AES-CBC ciphertext back into its JSON dict (used for verification)."""
     validate_encryption_key(key, "configuration")
-    validate_encryption_iv(iv, "configuration")
 
     try:
         raw_ciphertext = base64.b64decode(ciphertext_b64, validate=True)

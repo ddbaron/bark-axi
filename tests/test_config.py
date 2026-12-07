@@ -20,7 +20,6 @@ def test_config_stores_0600_and_never_prints_secrets(
     env = {"BARK_AXI_CONFIG": str(cfg_path)}
     secret_device_key = "fake-device-key-987654321"
     secret_aes_key = "0123456789abcdef"
-    secret_iv = "abcdef0123456789"
 
     proc1 = run_cli(
         "config",
@@ -47,29 +46,50 @@ def test_config_stores_0600_and_never_prints_secrets(
     proc2 = run_cli(
         "config",
         "--encryption-key-stdin",
-        "--encryption-iv",
-        secret_iv,
         env_overrides=env,
         stdin_text=secret_aes_key,
     )
     assert proc2.returncode == 0
-    for secret in (secret_device_key, secret_aes_key, secret_iv):
+    for secret in (secret_device_key, secret_aes_key):
         assert secret not in proc2.stdout
         assert secret not in proc2.stderr
     doc2 = decode_toon(proc2.stdout)
     assert "aes-128-cbc" in str(doc2["encryption"])
-    assert "static (config)" in str(doc2["encryption"])
+    assert "dynamic (random per push)" in str(doc2["encryption"])
 
     stored = json.loads(cfg_path.read_text(encoding="utf-8"))
     assert stored["device_key"] == secret_device_key
     assert stored["encryption_key"] == secret_aes_key
-    assert stored["encryption_iv"] == secret_iv
+    assert "encryption_iv" not in stored
 
     # Viewing config never prints secrets.
     show = run_cli("config", env_overrides=env)
     assert show.returncode == 0
-    for secret in (secret_device_key, secret_aes_key, secret_iv):
+    for secret in (secret_device_key, secret_aes_key):
         assert secret not in show.stdout
+
+
+def test_existing_parent_directory_mode_is_preserved(
+    run_cli: Callable[..., subprocess.CompletedProcess[str]],
+    tmp_path: Path,
+) -> None:
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    if os.name == "posix":
+        os.chmod(shared, 0o755)
+    cfg_path = shared / "config.json"
+
+    proc = run_cli(
+        "config",
+        "--server",
+        "https://bark.example.com",
+        env_overrides={"BARK_AXI_CONFIG": str(cfg_path)},
+    )
+    assert proc.returncode == 0
+    assert cfg_path.exists()
+    if os.name == "posix":
+        assert stat.S_IMODE(shared.stat().st_mode) == 0o755
+        assert stat.S_IMODE(cfg_path.stat().st_mode) == 0o600
 
 
 def test_env_vars_override_config_file(
@@ -108,7 +128,7 @@ def test_env_vars_override_config_file(
     assert "dynamic (random per push)" in str(doc["encryption"])
 
 
-def test_clear_iv_and_clear_encryption(
+def test_clear_encryption(
     run_cli: Callable[..., subprocess.CompletedProcess[str]],
     tmp_path: Path,
 ) -> None:
@@ -120,15 +140,8 @@ def test_clear_iv_and_clear_encryption(
         "key-1",
         "--encryption-key",
         "1234567890123456",
-        "--encryption-iv",
-        "1234567890123456",
         env_overrides=env,
     )
-
-    cleared_iv = run_cli("config", "--clear-iv", env_overrides=env)
-    assert cleared_iv.returncode == 0
-    doc_iv = decode_toon(cleared_iv.stdout)
-    assert "dynamic (random per push)" in str(doc_iv["encryption"])
 
     cleared_enc = run_cli("config", "--clear-encryption", env_overrides=env)
     assert cleared_enc.returncode == 0
@@ -145,9 +158,10 @@ def test_config_validation_and_redaction_on_error(
     doc = decode_toon(bad_key.stdout)
     assert "invalid length" in str(doc["error"])
 
-    bad_iv = run_cli("config", "--encryption-iv", "short-iv")
-    assert bad_iv.returncode == 1
-    assert "short-iv" not in bad_iv.stdout
+    non_ascii_key = run_cli("config", "--encryption-key", "\u00e9" * 8)
+    assert non_ascii_key.returncode == 1
+    assert "\u00e9" not in non_ascii_key.stdout
+    assert "ASCII" in str(decode_toon(non_ascii_key.stdout)["error"])
 
     bad_server = run_cli("config", "--server", "ftp://example.com")
     assert bad_server.returncode == 1

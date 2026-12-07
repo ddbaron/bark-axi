@@ -15,7 +15,6 @@ DEFAULT_SERVER_URL = "https://api.day.app"
 SERVER_ENV = "BARK_AXI_SERVER"
 DEVICE_KEY_ENV = "BARK_AXI_DEVICE_KEY"
 ENCRYPTION_KEY_ENV = "BARK_AXI_ENCRYPTION_KEY"
-ENCRYPTION_IV_ENV = "BARK_AXI_ENCRYPTION_IV"
 CONFIG_PATH_ENV = "BARK_AXI_CONFIG"
 
 VALID_LEVELS = ("active", "timeSensitive", "passive", "critical")
@@ -91,7 +90,6 @@ class ResolvedConfig:
     server: ServerEndpoint
     device_key: SecretValue | None
     encryption_key: SecretValue | None
-    encryption_iv: SecretValue | None
     encryption_algorithm: str | None  # "aes-128-cbc" | "aes-192-cbc" | "aes-256-cbc" | None
 
 

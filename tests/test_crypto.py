@@ -46,11 +46,17 @@ def test_dynamic_iv_changes_across_calls() -> None:
     assert e1.ciphertext != e2.ciphertext
 
 
-def test_invalid_key_and_iv_lengths_raise() -> None:
+def test_invalid_key_length_raises() -> None:
     with pytest.raises(CliError):
         crypto.encrypt_payload({"body": "x"}, "short")
+
+
+@pytest.mark.parametrize("key", ["é" * 8, "é" * 16])
+def test_non_ascii_key_is_rejected(key: str) -> None:
+    """The Bark app counts characters, so a multi-byte key is not usable."""
+    assert len(key) != len(key.encode("utf-8"))
     with pytest.raises(CliError):
-        crypto.encrypt_payload({"body": "x"}, "1234567890123456", iv="short")
+        crypto.encrypt_payload({"body": "x"}, key)
 
 
 @pytest.mark.skipif(shutil.which("openssl") is None, reason="openssl CLI not installed")
@@ -64,11 +70,10 @@ def test_invalid_key_and_iv_lengths_raise() -> None:
 )
 def test_matches_bark_documented_openssl_example(key: str, openssl_cipher: str) -> None:
     """Verify byte-for-byte compatibility with Bark's documented OpenSSL AES-CBC command."""
-    iv = "1234567890123456"
     payload = {"body": "test", "sound": "birdsong"}
     plaintext = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
-    envelope = crypto.encrypt_payload(payload, key, iv=iv)
+    envelope = crypto.encrypt_payload(payload, key)
 
     proc = subprocess.run(
         [
@@ -76,9 +81,9 @@ def test_matches_bark_documented_openssl_example(key: str, openssl_cipher: str) 
             "enc",
             openssl_cipher,
             "-K",
-            key.encode("utf-8").hex(),
+            key.encode("ascii").hex(),
             "-iv",
-            iv.encode("utf-8").hex(),
+            envelope.iv.encode("ascii").hex(),
             "-base64",
             "-A",
         ],

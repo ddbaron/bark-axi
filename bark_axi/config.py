@@ -21,7 +21,6 @@ from .contracts import (
     CONFIG_PATH_ENV,
     DEFAULT_SERVER_URL,
     DEVICE_KEY_ENV,
-    ENCRYPTION_IV_ENV,
     ENCRYPTION_KEY_ENV,
     MAX_CONFIG_BYTES,
     PROG,
@@ -31,9 +30,9 @@ from .contracts import (
     ServerEndpoint,
     failure,
 )
-from .crypto import validate_encryption_iv, validate_encryption_key
+from .crypto import validate_encryption_key
 
-_ALLOWED_CONFIG_KEYS = frozenset({"server", "device_key", "encryption_key", "encryption_iv"})
+_ALLOWED_CONFIG_KEYS = frozenset({"server", "device_key", "encryption_key"})
 
 
 def _has_whitespace_or_controls(value: str) -> bool:
@@ -247,26 +246,6 @@ def load_config(environ: Mapping[str, str], home: Path | None = None) -> Resolve
         encryption_algorithm = validate_encryption_key(raw_enc_key, "config file")
         encryption_key = SecretValue(raw_enc_key, "config")
 
-    encryption_iv: SecretValue | None = None
-    env_enc_iv = environ.get(ENCRYPTION_IV_ENV)
-    if env_enc_iv is not None and env_enc_iv != "":
-        if _has_controls(env_enc_iv):
-            raise failure(
-                f"Encryption IV from {ENCRYPTION_IV_ENV} contains control characters.",
-                "Use a 16-byte printable IV or unset it for a random IV per push.",
-            )
-        validate_encryption_iv(env_enc_iv, ENCRYPTION_IV_ENV)
-        encryption_iv = SecretValue(env_enc_iv, "env")
-    elif file_data.get("encryption_iv", "") != "":
-        raw_enc_iv = file_data["encryption_iv"]
-        if _has_controls(raw_enc_iv):
-            raise failure(
-                "Encryption IV from config file contains control characters.",
-                f"Reconfigure it with {PROG} config --encryption-iv or --clear-iv.",
-            )
-        validate_encryption_iv(raw_enc_iv, "config file")
-        encryption_iv = SecretValue(raw_enc_iv, "config")
-
     return ResolvedConfig(
         config_path=path,
         config_exists=exists,
@@ -274,7 +253,6 @@ def load_config(environ: Mapping[str, str], home: Path | None = None) -> Resolve
         server=server,
         device_key=device_key,
         encryption_key=encryption_key,
-        encryption_iv=encryption_iv,
         encryption_algorithm=encryption_algorithm,
     )
 
@@ -285,9 +263,7 @@ def save_config_updates(
     server: str | None = None,
     device_key: str | None = None,
     encryption_key: str | None = None,
-    encryption_iv: str | None = None,
     clear_encryption: bool = False,
-    clear_iv: bool = False,
     home: Path | None = None,
 ) -> ResolvedConfig:
     """Validate and atomically persist config updates with 0600 permissions."""
@@ -305,37 +281,30 @@ def save_config_updates(
         updated["device_key"] = validate_device_key(device_key, "--device-key")
     if clear_encryption:
         updated.pop("encryption_key", None)
-        updated.pop("encryption_iv", None)
     if encryption_key is not None:
         if _has_controls(encryption_key):
             raise failure(
                 "Encryption key contains control characters.",
-                "Provide a 16, 24, or 32 byte key without control characters.",
+                "Provide a 16, 24, or 32-character ASCII key without control characters.",
             )
         validate_encryption_key(encryption_key, "--encryption-key")
         updated["encryption_key"] = encryption_key
-    if clear_iv:
-        updated.pop("encryption_iv", None)
-    if encryption_iv is not None:
-        if _has_controls(encryption_iv):
-            raise failure(
-                "Encryption IV contains control characters.",
-                "Provide a 16-byte IV without control characters.",
-            )
-        validate_encryption_iv(encryption_iv, "--encryption-iv")
-        updated["encryption_iv"] = encryption_iv
 
     _write_secure_json(path, updated)
     return load_config(environ, home)
 
 
 def _write_secure_json(path: Path, data: Mapping[str, str]) -> None:
-    """Write JSON atomically with 0700 parent directory and 0600 file permissions."""
+    """Write JSON atomically, creating its directory at 0700 and the file at 0600."""
     parent = path.parent
     try:
-        parent.mkdir(parents=True, exist_ok=True)
-        if os.name == "posix":
-            os.chmod(parent, 0o700)
+        try:
+            parent.mkdir(parents=True)
+        except FileExistsError:
+            pass
+        else:
+            if os.name == "posix":
+                os.chmod(parent, 0o700)
     except OSError:
         raise failure(
             f"Could not create config directory {display_path(parent)}.",
@@ -376,7 +345,7 @@ def collect_secrets(
 ) -> tuple[str, ...]:
     """Collect all raw secret values for output redaction, even if invalid."""
     found: list[str] = []
-    for env_name in (DEVICE_KEY_ENV, ENCRYPTION_KEY_ENV, ENCRYPTION_IV_ENV):
+    for env_name in (DEVICE_KEY_ENV, ENCRYPTION_KEY_ENV):
         val = environ.get(env_name)
         if val and val.strip():
             found.append(val.strip())
@@ -390,7 +359,7 @@ def collect_secrets(
             if len(raw) <= MAX_CONFIG_BYTES:
                 parsed = json.loads(raw.decode("utf-8"))
                 if isinstance(parsed, dict):
-                    for key in ("device_key", "encryption_key", "encryption_iv"):
+                    for key in ("device_key", "encryption_key"):
                         val = parsed.get(key)
                         if isinstance(val, str) and val:
                             found.append(val)

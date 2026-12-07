@@ -16,7 +16,7 @@ bark-axi doctor
 
 - `bark-axi` (no arguments) prints local configuration status and next steps without a network call.
 - `bark-axi doctor` checks local configuration, file permissions, and Bark server reachability (`GET /ping`) without sending a push notification.
-- Credentials (`device_key`, `encryption_key`, `encryption_iv`) live in `~/.config/bark-axi/config.json` (mode `0600`) or `BARK_AXI_*` environment variables. Never ask for, print, or pass secrets in chat or logs. If `device_key` is missing, tell the user to run `bark-axi config --device-key-stdin`.
+- Credentials (`device_key`, `encryption_key`) live in `~/.config/bark-axi/config.json` (mode `0600`) or `BARK_AXI_*` environment variables. Never ask for, print, or pass secrets in chat or logs. If `device_key` is missing, tell the user to run `bark-axi config --device-key-stdin`.
 
 ## Send a notification
 
@@ -29,7 +29,7 @@ bark-axi send --title "Deploy Alert" --level critical --sound alarm --body "Prod
 - Supply the body as a single positional argument or with `--body TEXT` (not both).
 - `--level` accepts `active`, `timeSensitive`, `passive`, or `critical`.
 - Optional flags: `--title`, `--subtitle`, `--group`, `--url`, `--sound`, `--icon`, `--badge N`, `--call`, `--copy TEXT`, `--auto-copy`.
-- If an AES encryption key is configured, `bark-axi` automatically encrypts the JSON payload end-to-end (AES-128/192/256-CBC with PKCS7 padding) before sending it to the Bark server.
+- If an AES encryption key is configured, `bark-axi` automatically encrypts the JSON payload end-to-end (AES-128/192/256-CBC with PKCS7 padding and a random IV per push) before sending it to the Bark server. The key is 16, 24, or 32 ASCII characters.
 
 ## Explicit test send
 

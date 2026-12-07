@@ -139,15 +139,71 @@ def test_send_validation_errors(
     assert bad_level.returncode == 2
     assert "timeSensitive" in str(decode_toon(bad_level.stdout)["help"])
 
-    bad_badge = run_cli("send", "--badge", "-1", "hello")
+    bad_badge = run_cli("send", "--badge=-1", "hello")
     assert bad_badge.returncode == 2
+
+    superscript_badge = run_cli("send", "--badge", "\u00b2", "hello")
+    assert superscript_badge.returncode == 2
+    assert "--badge" in str(decode_toon(superscript_badge.stdout)["error"])
+
+    huge_badge = run_cli("send", "--badge", "9" * 4301, "hello")
+    assert huge_badge.returncode == 2
+    assert "--badge" in str(decode_toon(huge_badge.stdout)["error"])
 
     bad_icon = run_cli("send", "--icon", "file:///etc/passwd", "hello")
     assert bad_icon.returncode == 2
 
+    bad_icon_url = run_cli("send", "--icon", "http://[bad", "hello")
+    assert bad_icon_url.returncode == 2
+    assert "--icon" in str(decode_toon(bad_icon_url.stdout)["error"])
+
+    bad_tap_url = run_cli("send", "--url", "http://[bad", "hello")
+    assert bad_tap_url.returncode == 2
+    assert "--url" in str(decode_toon(bad_tap_url.stdout)["error"])
+
     missing_key = run_cli("send", "hello")
     assert missing_key.returncode == 1
     assert "No Bark device key" in str(decode_toon(missing_key.stdout)["error"])
+
+
+def test_send_rejects_flag_as_missing_value(
+    fake_bark: FakeBarkServer,
+    run_cli: Callable[..., subprocess.CompletedProcess[str]],
+) -> None:
+    proc = run_cli(
+        "send",
+        "--title",
+        "--level",
+        "critical",
+        env_overrides={
+            "BARK_AXI_SERVER": fake_bark.url,
+            "BARK_AXI_DEVICE_KEY": "parser-test-key",
+        },
+    )
+    assert proc.returncode == 2
+    assert "needs a value" in str(decode_toon(proc.stdout)["error"])
+    assert "--title" in str(decode_toon(proc.stdout)["error"])
+    assert fake_bark.state.requests == []
+
+
+def test_send_accepts_dash_prefixed_value_after_equals(
+    fake_bark: FakeBarkServer,
+    run_cli: Callable[..., subprocess.CompletedProcess[str]],
+) -> None:
+    proc = run_cli(
+        "send",
+        "--title=--dash-prefixed",
+        "hello",
+        env_overrides={
+            "BARK_AXI_SERVER": fake_bark.url,
+            "BARK_AXI_DEVICE_KEY": "equals-test-key",
+        },
+    )
+    assert proc.returncode == 0
+    assert len(fake_bark.state.requests) == 1
+    body = fake_bark.state.requests[0].body_json
+    assert body is not None
+    assert body["title"] == "--dash-prefixed"
 
 
 def test_send_translates_server_errors_and_redacts_echoed_secrets(

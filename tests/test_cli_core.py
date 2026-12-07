@@ -6,6 +6,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
+from pathlib import Path
 
 from bark_axi._version import VERSION
 
@@ -88,6 +89,25 @@ def test_root_help_and_subcommand_help(
         assert "examples" in doc
 
 
+def test_flag_is_not_consumed_as_a_value(
+    run_cli: Callable[..., subprocess.CompletedProcess[str]],
+    tmp_path: Path,
+) -> None:
+    cfg_path = tmp_path / "config.json"
+
+    help_proc = run_cli("config", "--device-key", "--help")
+    assert help_proc.returncode == 0
+    help_doc = decode_toon(help_proc.stdout)
+    assert "usage" in help_doc
+    assert any("--help" in str(flag) for flag in help_doc["flags"])
+    assert not cfg_path.exists()
+
+    missing = run_cli("config", "--device-key", "--server", "https://bark.example.com")
+    assert missing.returncode == 2
+    assert "needs a value" in str(decode_toon(missing.stdout)["error"])
+    assert not cfg_path.exists()
+
+
 def test_unknown_command_and_flags_fail_with_exit_2(
     run_cli: Callable[..., subprocess.CompletedProcess[str]],
 ) -> None:
@@ -122,6 +142,14 @@ def test_unknown_command_and_flags_fail_with_exit_2(
     assert switch_val.returncode == 2
     doc6 = decode_toon(switch_val.stdout)
     assert "does not take a value" in str(doc6["error"])
+
+    removed_iv = run_cli("config", "--encryption-iv", "1234567890123456")
+    assert removed_iv.returncode == 2
+    assert "Unknown flag" in str(decode_toon(removed_iv.stdout)["error"])
+
+    removed_clear_iv = run_cli("config", "--clear-iv")
+    assert removed_clear_iv.returncode == 2
+    assert "Unknown flag" in str(decode_toon(removed_clear_iv.stdout)["error"])
 
     extra_version = run_cli("--version", "extra")
     assert extra_version.returncode == 2

@@ -13,7 +13,6 @@ from .contracts import (
     CONFIG_PATH_ENV,
     DEFAULT_SERVER_URL,
     DEVICE_KEY_ENV,
-    ENCRYPTION_IV_ENV,
     ENCRYPTION_KEY_ENV,
     PROG,
     SERVER_ENV,
@@ -45,7 +44,6 @@ _VALUE_FLAGS: dict[str, tuple[str, ...]] = {
         "--server",
         "--device-key",
         "--encryption-key",
-        "--encryption-iv",
     ),
     "doctor": (),
     "test": ("--level", "--group", "--sound"),
@@ -53,9 +51,7 @@ _VALUE_FLAGS: dict[str, tuple[str, ...]] = {
 
 _SWITCH_FLAGS: dict[str, frozenset[str]] = {
     "send": frozenset({"--call", "--auto-copy"}),
-    "config": frozenset(
-        {"--device-key-stdin", "--encryption-key-stdin", "--clear-encryption", "--clear-iv"}
-    ),
+    "config": frozenset({"--device-key-stdin", "--encryption-key-stdin", "--clear-encryption"}),
     "doctor": frozenset({"--offline"}),
     "test": frozenset(),
 }
@@ -75,8 +71,7 @@ _USAGE: dict[str, str] = {
     ),
     "config": (
         f"{PROG} config [--server URL] [--device-key KEY | --device-key-stdin] "
-        f"[--encryption-key KEY | --encryption-key-stdin] [--encryption-iv IV] "
-        f"[--clear-encryption] [--clear-iv]"
+        f"[--encryption-key KEY | --encryption-key-stdin] [--clear-encryption]"
     ),
     "doctor": f"{PROG} doctor [--offline]",
     "test": f"{PROG} test [--level LEVEL] [--group NAME] [--sound NAME]",
@@ -104,16 +99,14 @@ _FLAG_SUMMARY: dict[str, tuple[str, ...]] = {
         "--device-key-stdin",
         "--encryption-key",
         "--encryption-key-stdin",
-        "--encryption-iv",
         "--clear-encryption",
-        "--clear-iv",
         "--help",
     ),
     "doctor": ("--offline", "--help"),
     "test": ("--level", "--group", "--sound", "--help"),
 }
 
-_SENSITIVE_VALUE_FLAGS = frozenset({"--device-key", "--encryption-key", "--encryption-iv"})
+_SENSITIVE_VALUE_FLAGS = frozenset({"--device-key", "--encryption-key"})
 
 
 def _is_option_token(token: str) -> bool:
@@ -138,10 +131,11 @@ def _extract_argv_secrets(args: Sequence[str]) -> tuple[str, ...]:
     pending = False
     for token in args:
         if pending:
-            if token:
-                found.append(token)
             pending = False
-            continue
+            if not _is_option_token(token):
+                if token:
+                    found.append(token)
+                continue
         if _is_option_token(token):
             flag = _option_name(token)
             if flag in _SENSITIVE_VALUE_FLAGS:
@@ -168,9 +162,17 @@ def _parse_subcommand(name: str, tokens: Sequence[str]) -> ParsedCommand | None:
 
     for token in tokens:
         if pending is not None:
-            options[pending] = token
+            if not _is_option_token(token):
+                options[pending] = token
+                pending = None
+                continue
+            errors.append(
+                usage_error(
+                    f"Flag {_printable(pending)} for {name} needs a value.",
+                    f"Write {_printable(pending)} followed by a value; {_flag_help(name)}",
+                )
+            )
             pending = None
-            continue
         if delimiter:
             if len(positionals) < max_pos:
                 positionals.append(token)
@@ -278,8 +280,7 @@ def _root_help_document() -> dict[str, object]:
         "environment": [
             f"{SERVER_ENV} -- Bark server URL (default: {DEFAULT_SERVER_URL})",
             f"{DEVICE_KEY_ENV} -- Bark device key from the iOS app",
-            f"{ENCRYPTION_KEY_ENV} -- optional 16/24/32-byte AES-CBC encryption key",
-            f"{ENCRYPTION_IV_ENV} -- optional 16-byte AES-CBC IV (random per push if omitted)",
+            f"{ENCRYPTION_KEY_ENV} -- optional 16/24/32-character ASCII AES-CBC key",
             (
                 f"{CONFIG_PATH_ENV} -- override config file path "
                 "(default: ~/.config/bark-axi/config.json)"
@@ -329,11 +330,9 @@ def _command_help_document(name: str) -> dict[str, object]:
                 f"--server URL: Bark server URL (default: {DEFAULT_SERVER_URL})",
                 "--device-key-stdin: read device key from piped stdin (recommended)",
                 "--device-key KEY: set device key directly",
-                "--encryption-key-stdin: read 16/24/32-byte AES key from piped stdin",
-                "--encryption-key KEY: set 16/24/32-byte AES key directly",
-                "--encryption-iv IV: set optional 16-byte static IV (omit for random IV per push)",
-                "--clear-encryption: remove stored encryption key and IV",
-                "--clear-iv: remove stored static IV (use random IV per push)",
+                "--encryption-key-stdin: read 16/24/32-character ASCII AES key from piped stdin",
+                "--encryption-key KEY: set 16/24/32-character ASCII AES key directly",
+                "--clear-encryption: remove stored encryption key",
                 "--help: show this help",
             ],
             "notes": (

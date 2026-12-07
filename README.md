@@ -57,14 +57,14 @@ bark-axi test
 
 Bark supports client-side AES encryption so neither the Bark server nor APNs can read your notification title or body.
 
-1. In the Bark iOS app, open **Push Encryption** and choose **AES-128-CBC** (16-byte key), **AES-192-CBC** (24-byte key), or **AES-256-CBC** (32-byte key).
+1. In the Bark iOS app, open **Push Encryption** and choose **AES-128-CBC** (16-character key), **AES-192-CBC** (24-character key), or **AES-256-CBC** (32-character key). The key must be ASCII so its character count matches its AES byte length.
 2. Store the same key in `bark-axi`:
 
 ```sh
-printf '%s' '<your-16-or-32-byte-aes-key>' | bark-axi config --encryption-key-stdin
+printf '%s' '<your-16-24-or-32-character-ascii-key>' | bark-axi config --encryption-key-stdin
 ```
 
-By default, `bark-axi` generates a fresh random 16-character IV for every push and sends it alongside `ciphertext`. If you prefer a static 16-byte IV, set `--encryption-iv <16-byte-iv>` (or `--clear-iv` to return to random per-push IVs).
+`bark-axi` generates a fresh random 16-character IV for every push and sends it alongside `ciphertext`.
 
 ### 4. Optional: Self-hosted Bark server
 
@@ -78,11 +78,10 @@ bark-axi config --server https://bark.example.com
 
 Environment variables override values in `~/.config/bark-axi/config.json`:
 
-- `BARK_AXI_SERVER` — Bark server URL (default: `https://api.day.app`)
-- `BARK_AXI_DEVICE_KEY` — Bark device key
-- `BARK_AXI_ENCRYPTION_KEY` — optional 16, 24, or 32-byte AES-CBC key
-- `BARK_AXI_ENCRYPTION_IV` — optional 16-byte static IV
-- `BARK_AXI_CONFIG` — override config file path
+- `BARK_AXI_SERVER` - Bark server URL (default: `https://api.day.app`)
+- `BARK_AXI_DEVICE_KEY` - Bark device key
+- `BARK_AXI_ENCRYPTION_KEY` - optional 16, 24, or 32-character ASCII AES-CBC key
+- `BARK_AXI_CONFIG` - override config file path
 
 Credentials are never printed in stdout, stderr, errors, logs, or `doctor` output.
 

@@ -50,8 +50,14 @@ def _validate_url(raw: str, flag_name: str, *, http_only: bool) -> str:
             f"Invalid URL for {flag_name}.",
             f"Provide a non-empty URL without spaces or control characters for {flag_name}.",
         )
-    parts = urllib.parse.urlsplit(value)
-    scheme = parts.scheme.lower()
+    try:
+        parts = urllib.parse.urlsplit(value)
+        scheme = parts.scheme.lower()
+    except ValueError:
+        raise usage_error(
+            f"Invalid URL for {flag_name}.",
+            f"Provide a valid URL without spaces or control characters for {flag_name}.",
+        ) from None
     if http_only:
         if scheme not in ("https", "http") or not parts.netloc:
             raise usage_error(
@@ -85,12 +91,15 @@ def _validate_level(raw: str) -> str:
 
 def _validate_badge(raw: str) -> int:
     text = raw.strip()
-    if not text.isdigit():
-        raise usage_error(
-            f"Invalid --badge value: {raw!r}.",
-            "Pass a non-negative integer to --badge, e.g. --badge 1.",
-        )
-    return int(text)
+    if text.isdigit():
+        try:
+            return int(text)
+        except ValueError:
+            pass
+    raise usage_error(
+        f"Invalid --badge value: {raw!r}.",
+        "Pass a non-negative integer to --badge, e.g. --badge 1.",
+    )
 
 
 def _config_summary(cfg: ResolvedConfig) -> dict[str, object]:
@@ -104,13 +113,9 @@ def _config_summary(cfg: ResolvedConfig) -> dict[str, object]:
         ),
     }
     if cfg.encryption_key is not None:
-        iv_mode = (
-            f"static ({cfg.encryption_iv.source})"
-            if cfg.encryption_iv is not None
-            else "dynamic (random per push)"
-        )
         summary["encryption"] = (
-            f"enabled ({cfg.encryption_algorithm}, {cfg.encryption_key.source}, iv: {iv_mode})"
+            f"enabled ({cfg.encryption_algorithm}, {cfg.encryption_key.source}, "
+            "iv: dynamic (random per push))"
         )
     else:
         summary["encryption"] = "disabled"
@@ -218,8 +223,7 @@ def _deliver_message(
     inner_payload = message.to_bark_payload()
     encrypted = cfg.encryption_key is not None
     if cfg.encryption_key is not None:
-        static_iv = cfg.encryption_iv.value if cfg.encryption_iv is not None else None
-        envelope = crypto.encrypt_payload(inner_payload, cfg.encryption_key.value, iv=static_iv)
+        envelope = crypto.encrypt_payload(inner_payload, cfg.encryption_key.value)
         wire_payload: dict[str, object] = {
             "device_key": cfg.device_key.value,
             "ciphertext": envelope.ciphertext,
@@ -324,12 +328,6 @@ def run_config(
             "Cannot combine --clear-encryption with setting an encryption key.",
             "Either set an encryption key or clear it in a separate command.",
         )
-    if "--clear-iv" in switches and "--encryption-iv" in opts:
-        raise usage_error(
-            "Cannot combine --clear-iv with --encryption-iv.",
-            "Either set --encryption-iv or pass --clear-iv.",
-        )
-
     mutating = bool(opts) or bool(switches)
     if not mutating:
         cfg = config.load_config(environ)
@@ -354,9 +352,7 @@ def run_config(
         server=opts.get("--server"),
         device_key=device_key,
         encryption_key=encryption_key,
-        encryption_iv=opts.get("--encryption-iv"),
         clear_encryption="--clear-encryption" in switches,
-        clear_iv="--clear-iv" in switches,
     )
     doc = {"status": "updated", **_config_summary(updated)}
     doc["help"] = [
