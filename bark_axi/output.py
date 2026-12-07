@@ -20,19 +20,23 @@ def _redact_text(text: str, secrets: tuple[str, ...]) -> str:
     return text
 
 
+def _sanitize_text(text: str) -> str:
+    return text.encode("utf-8", "backslashreplace").decode("utf-8")
+
+
 def redact(value: object, secrets: tuple[str, ...]) -> object:
     """Replace every non-empty secret occurrence in strings and mapping keys."""
-    if not secrets:
-        return value
     if isinstance(value, str):
-        return _redact_text(value, secrets)
+        return _sanitize_text(_redact_text(value, secrets))
     if isinstance(value, list):
         return [redact(item, secrets) for item in value]
     if isinstance(value, tuple):
         return [redact(item, secrets) for item in value]
     if isinstance(value, dict):
         return {
-            (_redact_text(key, secrets) if isinstance(key, str) else key): redact(item, secrets)
+            (_sanitize_text(_redact_text(key, secrets)) if isinstance(key, str) else key): redact(
+                item, secrets
+            )
             for key, item in value.items()
         }
     return value

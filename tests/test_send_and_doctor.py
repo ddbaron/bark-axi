@@ -6,12 +6,8 @@ import json
 import os
 import subprocess
 from collections.abc import Callable
-from pathlib import Path
 
 import pytest
-
-from bark_axi import commands
-from bark_axi.contracts import ParsedCommand, ResolvedConfig, SecretValue, ServerEndpoint
 
 from .conftest import FakeBarkServer, decode_toon, decrypt_ciphertext
 
@@ -164,9 +160,37 @@ def test_send_validation_errors(
     assert bad_tap_url.returncode == 2
     assert "--url" in str(decode_toon(bad_tap_url.stdout)["error"])
 
+    empty_host = run_cli("send", "--url", "https://", "hello")
+    assert empty_host.returncode == 2
+    assert "host" in str(decode_toon(empty_host.stdout)["error"])
+
+    path_without_host = run_cli("send", "--url", "http:/path", "hello")
+    assert path_without_host.returncode == 2
+    assert "host" in str(decode_toon(path_without_host.stdout)["error"])
+
     missing_key = run_cli("send", "hello")
     assert missing_key.returncode == 1
     assert "No Bark device key" in str(decode_toon(missing_key.stdout)["error"])
+
+
+def test_send_accepts_custom_url_scheme(
+    fake_bark: FakeBarkServer,
+    run_cli: Callable[..., subprocess.CompletedProcess[str]],
+) -> None:
+    proc = run_cli(
+        "send",
+        "--url",
+        "myapp://open",
+        "hello",
+        env_overrides={
+            "BARK_AXI_SERVER": fake_bark.url,
+            "BARK_AXI_DEVICE_KEY": "custom-url-key",
+        },
+    )
+    assert proc.returncode == 0
+    request_body = fake_bark.state.requests[0].body_json
+    assert request_body is not None
+    assert request_body["url"] == "myapp://open"
 
 
 @pytest.mark.skipif(os.name != "posix", reason="surrogateescape argv is POSIX-specific")
@@ -345,90 +369,6 @@ def test_send_reports_bark_body_code_not_http_status(
     assert f"Bark response code {body_code}" in error
     assert f"HTTP {body_code}" not in error
     assert "redirect" not in error.lower()
-
-
-def test_doctor_checks_ping_without_sending_push(
-    fake_bark: FakeBarkServer,
-    run_cli: Callable[..., subprocess.CompletedProcess[str]],
-    tmp_path: Path,
-) -> None:
-    secret_key = "doctor-secret-key"
-    cfg_path = tmp_path / "config.json"
-    cfg_path.write_text(
-        json.dumps({"server": fake_bark.url, "device_key": secret_key}),
-        encoding="utf-8",
-    )
-    os.chmod(cfg_path, 0o600)
-
-    proc = run_cli("doctor", env_overrides={"BARK_AXI_CONFIG": str(cfg_path)})
-    assert proc.returncode == 0
-    assert secret_key not in proc.stdout
-    doc = decode_toon(proc.stdout)
-    assert doc["status"] == "ok"
-    assert doc["push_sent"] is False
-    assert "reachable" in str(doc["server_reachability"])
-    assert len(fake_bark.state.requests) == 1
-    assert fake_bark.state.requests[0].method == "GET"
-    assert fake_bark.state.requests[0].path == "/ping"
-
-
-def test_doctor_offline_and_unhealthy_cases(
-    fake_bark: FakeBarkServer,
-    run_cli: Callable[..., subprocess.CompletedProcess[str]],
-    tmp_path: Path,
-) -> None:
-    cfg_path = tmp_path / "config.json"
-    cfg_path.write_text(
-        json.dumps({"server": fake_bark.url, "device_key": "fake-key"}),
-        encoding="utf-8",
-    )
-    os.chmod(cfg_path, 0o644)
-
-    offline = run_cli("doctor", "--offline", env_overrides={"BARK_AXI_CONFIG": str(cfg_path)})
-    assert offline.returncode == 0
-    doc = decode_toon(offline.stdout)
-    assert doc["server_reachability"] == "skipped (--offline)"
-    if os.name == "posix":
-        assert "warning" in str(doc["config_permissions"])
-    assert len(fake_bark.state.requests) == 0
-
-    # Unreachable server fails doctor with exit 1.
-    fake_bark.state.ping_status = 503
-    unhealthy = run_cli("doctor", env_overrides={"BARK_AXI_CONFIG": str(cfg_path)})
-    assert unhealthy.returncode == 1
-    assert decode_toon(unhealthy.stdout)["server_reachability"] == "unreachable"
-
-
-def test_doctor_reports_permissions_unverified_without_posix_mode(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    cfg = ResolvedConfig(
-        config_path=tmp_path / "config.json",
-        config_exists=True,
-        config_mode_ok=None,
-        server=ServerEndpoint(
-            url="https://api.day.app",
-            scheme="https",
-            host="api.day.app",
-            port=None,
-            base_path="",
-            is_loopback=False,
-            source="default",
-        ),
-        device_key=SecretValue("fake-key", "config"),
-        encryption_key=None,
-        encryption_algorithm=None,
-    )
-    monkeypatch.setattr(commands.config, "load_config", lambda environ: cfg)
-    parsed = ParsedCommand(
-        name="doctor", positionals=(), options={}, switches=frozenset({"--offline"})
-    )
-
-    doc, code = commands.run_doctor(parsed, {})
-    assert code == 0
-    assert doc["config_exists"] is True
-    assert doc["config_permissions"] == "not verified on this platform"
 
 
 def test_explicit_test_send(

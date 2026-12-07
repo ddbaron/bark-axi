@@ -70,6 +70,11 @@ def _validate_url(raw: str, flag_name: str, *, http_only: bool) -> str:
                 f"Invalid URL for {flag_name}: missing URL scheme.",
                 f"Pass a full URL with scheme (e.g. https://... or app://...) to {flag_name}.",
             )
+        if scheme in ("https", "http") and not parts.netloc:
+            raise usage_error(
+                f"Invalid URL for {flag_name}: must include a host.",
+                f"Pass a URL with a host, for example https://example.com, to {flag_name}.",
+            )
     return value
 
 

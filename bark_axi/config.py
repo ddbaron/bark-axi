@@ -366,6 +366,9 @@ def collect_secrets(
                     val = parsed.get(key)
                     if isinstance(val, str) and val:
                         found.append(val)
+                        stripped = val.strip()
+                        if stripped and stripped != val:
+                            found.append(stripped)
     except Exception:
         pass
 
