@@ -162,6 +162,19 @@ def home_document(environ: Mapping[str, str]) -> dict[str, object]:
     return doc
 
 
+def _validate_text_fields(fields: tuple[tuple[str, str | None], ...]) -> None:
+    for label, value in fields:
+        if value is None:
+            continue
+        try:
+            value.encode("utf-8")
+        except UnicodeEncodeError:
+            raise usage_error(
+                f"Invalid text for {label}: it is not valid UTF-8.",
+                f"Re-enter {label} with valid UTF-8 text.",
+            ) from None
+
+
 def _build_push_message(parsed: ParsedCommand) -> PushMessage:
     opts = parsed.options
     switches = parsed.switches
@@ -191,6 +204,17 @@ def _build_push_message(parsed: ParsedCommand) -> PushMessage:
     icon = _validate_url(opts["--icon"], "--icon", http_only=True) if "--icon" in opts else None
     badge = _validate_badge(opts["--badge"]) if "--badge" in opts else None
     copy_text = opts.get("--copy")
+
+    _validate_text_fields(
+        (
+            ("the notification body", body),
+            ("--title", title),
+            ("--subtitle", subtitle),
+            ("--group", group),
+            ("--sound", sound),
+            ("--copy", copy_text),
+        )
+    )
 
     return PushMessage(
         body=body,
@@ -269,6 +293,7 @@ def run_test(
     level = _validate_level(opts["--level"]) if "--level" in opts else "active"
     group = opts.get("--group", PROG)
     sound = opts.get("--sound")
+    _validate_text_fields((("--group", group), ("--sound", sound)))
     message = PushMessage(
         title=f"{PROG} test",
         body=f"Test notification from {PROG}.",

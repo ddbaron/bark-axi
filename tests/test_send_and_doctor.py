@@ -10,10 +10,10 @@ from pathlib import Path
 
 import pytest
 
-from bark_axi import commands, crypto
+from bark_axi import commands
 from bark_axi.contracts import ParsedCommand, ResolvedConfig, SecretValue, ServerEndpoint
 
-from .conftest import FakeBarkServer, decode_toon
+from .conftest import FakeBarkServer, decode_toon, decrypt_ciphertext
 
 
 def test_send_plaintext_all_flags(
@@ -116,7 +116,7 @@ def test_send_encrypted_hides_plaintext_and_decrypts_cleanly(
     assert b"Secret Deploy" not in req.body_raw
     assert b"Production token rotation" not in req.body_raw
 
-    decrypted = crypto.decrypt_payload(
+    decrypted = decrypt_ciphertext(
         str(req.body_json["ciphertext"]),
         aes_key,
         str(req.body_json["iv"]),
@@ -167,6 +167,73 @@ def test_send_validation_errors(
     missing_key = run_cli("send", "hello")
     assert missing_key.returncode == 1
     assert "No Bark device key" in str(decode_toon(missing_key.stdout)["error"])
+
+
+@pytest.mark.skipif(os.name != "posix", reason="surrogateescape argv is POSIX-specific")
+@pytest.mark.parametrize("flag", [None, "--title", "--copy"])
+@pytest.mark.parametrize("encrypted", [False, True])
+def test_send_rejects_non_utf8_message_text(
+    fake_bark: FakeBarkServer,
+    run_cli: Callable[..., subprocess.CompletedProcess[str]],
+    flag: str | None,
+    encrypted: bool,
+) -> None:
+    args = ("send", "\udcff") if flag is None else ("send", flag, "\udcff", "body")
+    env = {
+        "BARK_AXI_SERVER": fake_bark.url,
+        "BARK_AXI_DEVICE_KEY": "utf8-test-key",
+    }
+    if encrypted:
+        env["BARK_AXI_ENCRYPTION_KEY"] = "1234567890123456"
+
+    proc = run_cli(*args, env_overrides=env)
+    assert proc.returncode == 2
+    assert "UTF-8" in str(decode_toon(proc.stdout)["error"])
+    assert fake_bark.state.requests == []
+
+
+@pytest.mark.skipif(os.name != "posix", reason="surrogateescape argv is POSIX-specific")
+@pytest.mark.parametrize("flag", ["--group", "--sound"])
+def test_test_command_rejects_non_utf8_text(
+    fake_bark: FakeBarkServer,
+    run_cli: Callable[..., subprocess.CompletedProcess[str]],
+    flag: str,
+) -> None:
+    proc = run_cli(
+        "test",
+        flag,
+        "\udcff",
+        env_overrides={
+            "BARK_AXI_SERVER": fake_bark.url,
+            "BARK_AXI_DEVICE_KEY": "utf8-test-key",
+        },
+    )
+    assert proc.returncode == 2
+    assert "UTF-8" in str(decode_toon(proc.stdout)["error"])
+    assert fake_bark.state.requests == []
+
+
+def test_send_accepts_valid_utf8_message_text(
+    fake_bark: FakeBarkServer,
+    run_cli: Callable[..., subprocess.CompletedProcess[str]],
+) -> None:
+    body = "b\u00e4rk \u2713 \u5b8c\u4e86"
+    proc = run_cli(
+        "send",
+        "--title",
+        "Gr\u00fc\u00dfe",
+        body,
+        env_overrides={
+            "BARK_AXI_SERVER": fake_bark.url,
+            "BARK_AXI_DEVICE_KEY": "utf8-test-key",
+        },
+    )
+    assert proc.returncode == 0
+    assert len(fake_bark.state.requests) == 1
+    request_body = fake_bark.state.requests[0].body_json
+    assert request_body is not None
+    assert request_body["body"] == body
+    assert request_body["title"] == "Gr\u00fc\u00dfe"
 
 
 def test_send_rejects_flag_as_missing_value(
@@ -377,5 +444,24 @@ def test_reverse_proxy_base_path_supported(
         assert proc.returncode == 0
         assert len(proxied.state.requests) == 1
         assert proxied.state.requests[0].path == "/bark/ping"
+    finally:
+        proxied.close()
+
+
+def test_non_ascii_base_path_is_percent_encoded(
+    run_cli: Callable[..., subprocess.CompletedProcess[str]],
+) -> None:
+    proxied = FakeBarkServer(base_path="/b\u00e4rk")
+    try:
+        proc = run_cli(
+            "doctor",
+            env_overrides={
+                "BARK_AXI_SERVER": proxied.url,
+                "BARK_AXI_DEVICE_KEY": "proxy-key",
+            },
+        )
+        assert proc.returncode == 0
+        assert len(proxied.state.requests) == 1
+        assert proxied.state.requests[0].path == "/b%C3%A4rk/ping"
     finally:
         proxied.close()

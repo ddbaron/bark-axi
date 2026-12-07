@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from cryptography.hazmat.primitives import padding
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
-from .contracts import AES_IV_SIZE, AES_KEY_SIZES, CliError, failure
+from .contracts import AES_IV_SIZE, AES_KEY_SIZES, failure
 
 _IV_ALPHABET = string.ascii_letters + string.digits
 
@@ -73,31 +73,3 @@ def encrypt_payload(payload: Mapping[str, object], key: str) -> EncryptedEnvelop
 
     encoded = base64.b64encode(raw_ciphertext).decode("ascii")
     return EncryptedEnvelope(ciphertext=encoded, iv=iv, algorithm=algorithm)
-
-
-def decrypt_payload(ciphertext_b64: str, key: str, iv: str) -> dict[str, object]:
-    """Decrypt a Bark AES-CBC ciphertext back into its JSON dict (used for verification)."""
-    validate_encryption_key(key, "configuration")
-
-    try:
-        raw_ciphertext = base64.b64decode(ciphertext_b64, validate=True)
-    except ValueError:
-        raise CliError(
-            failure(
-                "Invalid base64 ciphertext.",
-                "Ensure ciphertext is valid base64.",
-            ).exit_code,
-            "Invalid base64 ciphertext.",
-            "Ensure ciphertext is valid base64.",
-        ) from None
-
-    cipher = Cipher(algorithms.AES(key.encode("utf-8")), modes.CBC(iv.encode("utf-8")))
-    decryptor = cipher.decryptor()
-    padded = decryptor.update(raw_ciphertext) + decryptor.finalize()
-
-    unpadder = padding.PKCS7(algorithms.AES.block_size).unpadder()
-    plaintext = unpadder.update(padded) + unpadder.finalize()
-    result = json.loads(plaintext.decode("utf-8"))
-    if not isinstance(result, dict):
-        raise failure("Decrypted payload is not a JSON object.", "Verify key and IV match.")
-    return result

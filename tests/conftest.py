@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import http.server
 import json
 import os
@@ -9,6 +10,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -16,6 +18,8 @@ from typing import Any
 
 import pytest
 import toon_format
+from cryptography.hazmat.primitives import padding
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
 
 @dataclass
@@ -85,7 +89,8 @@ class FakeBarkServer:
                 ping_path = f"{state.base_path}/ping"
                 push_path = f"{state.base_path}/push"
 
-                if method == "GET" and self.path == ping_path:
+                request_path = urllib.parse.unquote(self.path)
+                if method == "GET" and request_path == ping_path:
                     status = state.ping_status
                     body = (
                         state.ping_body
@@ -94,7 +99,7 @@ class FakeBarkServer:
                             {"code": 200, "message": "pong", "timestamp": 1700000000}
                         ).encode("utf-8")
                     )
-                elif method == "POST" and self.path == push_path:
+                elif method == "POST" and request_path == push_path:
                     status = state.push_status
                     body = (
                         state.push_body
@@ -178,3 +183,15 @@ def decode_toon(text: str) -> dict[str, Any]:
     decoded = toon_format.decode(text)
     assert isinstance(decoded, dict), f"Expected TOON mapping, got {type(decoded)}: {decoded!r}"
     return decoded
+
+
+def decrypt_ciphertext(ciphertext_b64: str, key: str, iv: str) -> dict[str, Any]:
+    raw_ciphertext = base64.b64decode(ciphertext_b64, validate=True)
+    cipher = Cipher(algorithms.AES(key.encode("utf-8")), modes.CBC(iv.encode("utf-8")))
+    decryptor = cipher.decryptor()
+    padded = decryptor.update(raw_ciphertext) + decryptor.finalize()
+    unpadder = padding.PKCS7(algorithms.AES.block_size).unpadder()
+    plaintext = unpadder.update(padded) + unpadder.finalize()
+    parsed = json.loads(plaintext.decode("utf-8"))
+    assert isinstance(parsed, dict)
+    return parsed

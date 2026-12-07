@@ -150,26 +150,36 @@ def test_clear_encryption(
 
 def test_config_validation_and_redaction_on_error(
     run_cli: Callable[..., subprocess.CompletedProcess[str]],
+    tmp_path: Path,
 ) -> None:
     bad_key = run_cli("config", "--encryption-key-stdin", stdin_text="too-short")
-    assert bad_key.returncode == 1
+    assert bad_key.returncode == 2
     assert "too-short" not in bad_key.stdout
     doc = decode_toon(bad_key.stdout)
     assert "invalid length" in str(doc["error"])
     assert "--encryption-key-stdin" in str(doc["error"])
 
     non_ascii_key = run_cli("config", "--encryption-key-stdin", stdin_text="\u00e9" * 8)
-    assert non_ascii_key.returncode == 1
+    assert non_ascii_key.returncode == 2
     assert "\u00e9" not in non_ascii_key.stdout
     assert "ASCII" in str(decode_toon(non_ascii_key.stdout)["error"])
 
     bad_device_key = run_cli("config", "--device-key-stdin", stdin_text="has space")
-    assert bad_device_key.returncode == 1
+    assert bad_device_key.returncode == 2
     assert "has space" not in bad_device_key.stdout
     assert "--device-key-stdin" in str(decode_toon(bad_device_key.stdout)["error"])
 
     bad_server = run_cli("config", "--server", "ftp://example.com")
-    assert bad_server.returncode == 1
+    assert bad_server.returncode == 2
+
+    env_bad_key = run_cli("config", env_overrides={"BARK_AXI_ENCRYPTION_KEY": "too-short"})
+    assert env_bad_key.returncode == 1
+
+    cfg_path = tmp_path / "invalid.json"
+    cfg_path.write_text(json.dumps({"server": "ftp://example.com"}), encoding="utf-8")
+    os.chmod(cfg_path, 0o600)
+    file_bad_server = run_cli("config", env_overrides={"BARK_AXI_CONFIG": str(cfg_path)})
+    assert file_bad_server.returncode == 1
 
     both_stdin = run_cli("config", "--device-key-stdin", "--encryption-key-stdin", stdin_text="abc")
     assert both_stdin.returncode == 2

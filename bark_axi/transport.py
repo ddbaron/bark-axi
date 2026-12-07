@@ -11,6 +11,7 @@ import http.client
 import json
 import ssl
 import time
+import urllib.parse
 from collections.abc import Mapping
 from dataclasses import dataclass
 
@@ -211,7 +212,7 @@ def _request_json(
     timeout_seconds: float = OPERATION_TIMEOUT_SECONDS,
 ) -> BarkResponse:
     deadline = time.monotonic() + timeout_seconds
-    full_path = f"{endpoint.base_path}{rel_path}"
+    full_path = urllib.parse.quote(f"{endpoint.base_path}{rel_path}", safe="/%")
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
     headers = {
         "Accept": "application/json",

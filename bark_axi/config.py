@@ -25,10 +25,12 @@ from .contracts import (
     MAX_CONFIG_BYTES,
     PROG,
     SERVER_ENV,
+    CliError,
     ResolvedConfig,
     SecretValue,
     ServerEndpoint,
     failure,
+    usage_error,
 )
 from .crypto import validate_encryption_key
 
@@ -274,21 +276,24 @@ def save_config_updates(
 
     updated = dict(existing)
 
-    if server is not None:
-        validated_server = validate_server_url(server, "--server")
-        updated["server"] = validated_server.url
-    if device_key is not None:
-        updated["device_key"] = validate_device_key(device_key, "--device-key-stdin")
-    if clear_encryption:
-        updated.pop("encryption_key", None)
-    if encryption_key is not None:
-        if _has_controls(encryption_key):
-            raise failure(
-                "Encryption key contains control characters.",
-                "Provide a 16, 24, or 32-character ASCII key without control characters.",
-            )
-        validate_encryption_key(encryption_key, "--encryption-key-stdin")
-        updated["encryption_key"] = encryption_key
+    try:
+        if server is not None:
+            validated_server = validate_server_url(server, "--server")
+            updated["server"] = validated_server.url
+        if device_key is not None:
+            updated["device_key"] = validate_device_key(device_key, "--device-key-stdin")
+        if clear_encryption:
+            updated.pop("encryption_key", None)
+        if encryption_key is not None:
+            if _has_controls(encryption_key):
+                raise failure(
+                    "Encryption key contains control characters.",
+                    "Provide a 16, 24, or 32-character ASCII key without control characters.",
+                )
+            validate_encryption_key(encryption_key, "--encryption-key-stdin")
+            updated["encryption_key"] = encryption_key
+    except CliError as err:
+        raise usage_error(err.message, err.help_line) from None
 
     _write_secure_json(path, updated)
     return load_config(environ, home)

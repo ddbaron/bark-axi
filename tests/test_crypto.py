@@ -11,6 +11,8 @@ import pytest
 from bark_axi import crypto
 from bark_axi.contracts import CliError
 
+from .conftest import decrypt_ciphertext
+
 
 @pytest.mark.parametrize(
     ("key", "expected_alg"),
@@ -33,7 +35,7 @@ def test_encrypt_decrypt_roundtrip(key: str, expected_alg: str) -> None:
     assert len(envelope.iv.encode("utf-8")) == 16
     assert "\n" not in envelope.ciphertext
 
-    recovered = crypto.decrypt_payload(envelope.ciphertext, key, envelope.iv)
+    recovered = decrypt_ciphertext(envelope.ciphertext, key, envelope.iv)
     assert recovered == payload
 
 
