@@ -1,0 +1,46 @@
+---
+name: bark-axi
+description: "Send iPhone push notifications through Bark with compact TOON output. Use when notifying the user that a long job finished, a PR is ready, or an alert needs attention."
+---
+
+# bark-axi
+
+Use `bark-axi` from the shell to send iPhone push notifications via Bark. No ambient session hooks or plugins are required.
+
+## Readiness
+
+```sh
+bark-axi --version
+bark-axi doctor
+```
+
+- `bark-axi` (no arguments) prints local configuration status and next steps without a network call.
+- `bark-axi doctor` checks local configuration, file permissions, and Bark server reachability (`GET /ping`) without sending a push notification.
+- Credentials (`device_key`, `encryption_key`) live in `~/.config/bark-axi/config.json` (mode `0600`) or `BARK_AXI_*` environment variables. Never ask for, print, or pass secrets in chat or logs. If `device_key` is missing, tell the user to run `bark-axi config --device-key-stdin`.
+
+## Send a notification
+
+```sh
+bark-axi send "Build finished"
+bark-axi send --title "PR Ready" --level timeSensitive --group ci --url https://github.com/org/repo/pull/42 "Checks are green"
+bark-axi send --title "Deploy Alert" --level critical --sound alarm --body "Production health check failed"
+```
+
+- Supply the body as a single positional argument or with `--body TEXT` (not both).
+- `--level` accepts `active`, `timeSensitive`, `passive`, or `critical`.
+- Optional flags: `--title`, `--subtitle`, `--group`, `--url`, `--sound`, `--icon`, `--badge N`, `--call`, `--copy TEXT`, `--auto-copy`.
+- If an AES encryption key is configured, `bark-axi` automatically encrypts the JSON payload end-to-end (AES-128/192/256-CBC with PKCS7 padding and a random IV per push) before sending it to the Bark server. The key is 16, 24, or 32 ASCII characters.
+
+## Explicit test send
+
+```sh
+bark-axi test
+```
+
+Use `bark-axi test` only when the user explicitly asks to verify push delivery to their iPhone.
+
+## Output and errors
+
+Normal output is one TOON document on stdout. Bare `--version`, `-v`, and `-V` print a single version line.
+
+Exit codes: `0` success, `1` configuration/network/server failure, `2` invalid command usage. Errors contain scalar `error` and `help` fields on stdout with all configured secrets redacted.
