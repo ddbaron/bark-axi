@@ -278,7 +278,7 @@ def save_config_updates(
         validated_server = validate_server_url(server, "--server")
         updated["server"] = validated_server.url
     if device_key is not None:
-        updated["device_key"] = validate_device_key(device_key, "--device-key")
+        updated["device_key"] = validate_device_key(device_key, "--device-key-stdin")
     if clear_encryption:
         updated.pop("encryption_key", None)
     if encryption_key is not None:
@@ -287,7 +287,7 @@ def save_config_updates(
                 "Encryption key contains control characters.",
                 "Provide a 16, 24, or 32-character ASCII key without control characters.",
             )
-        validate_encryption_key(encryption_key, "--encryption-key")
+        validate_encryption_key(encryption_key, "--encryption-key-stdin")
         updated["encryption_key"] = encryption_key
 
     _write_secure_json(path, updated)
@@ -340,7 +340,6 @@ def _write_secure_json(path: Path, data: Mapping[str, str]) -> None:
 
 def collect_secrets(
     environ: Mapping[str, str],
-    extra: tuple[str, ...] = (),
     home: Path | None = None,
 ) -> tuple[str, ...]:
     """Collect all raw secret values for output redaction, even if invalid."""
@@ -365,10 +364,6 @@ def collect_secrets(
                             found.append(val)
     except Exception:
         pass
-
-    for item in extra:
-        if item:
-            found.append(item)
 
     # Deduplicate longest-first so longer secrets redact cleanly before shorter substrings.
     unique = sorted(set(found), key=len, reverse=True)

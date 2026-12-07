@@ -40,11 +40,7 @@ _VALUE_FLAGS: dict[str, tuple[str, ...]] = {
         "--badge",
         "--copy",
     ),
-    "config": (
-        "--server",
-        "--device-key",
-        "--encryption-key",
-    ),
+    "config": ("--server",),
     "doctor": (),
     "test": ("--level", "--group", "--sound"),
 }
@@ -70,8 +66,8 @@ _USAGE: dict[str, str] = {
         f"[--copy TEXT] [--auto-copy] [--body TEXT | -- <body text>]"
     ),
     "config": (
-        f"{PROG} config [--server URL] [--device-key KEY | --device-key-stdin] "
-        f"[--encryption-key KEY | --encryption-key-stdin] [--clear-encryption]"
+        f"{PROG} config [--server URL] [--device-key-stdin] [--encryption-key-stdin] "
+        f"[--clear-encryption]"
     ),
     "doctor": f"{PROG} doctor [--offline]",
     "test": f"{PROG} test [--level LEVEL] [--group NAME] [--sound NAME]",
@@ -95,9 +91,7 @@ _FLAG_SUMMARY: dict[str, tuple[str, ...]] = {
     ),
     "config": (
         "--server",
-        "--device-key",
         "--device-key-stdin",
-        "--encryption-key",
         "--encryption-key-stdin",
         "--clear-encryption",
         "--help",
@@ -105,8 +99,6 @@ _FLAG_SUMMARY: dict[str, tuple[str, ...]] = {
     "doctor": ("--offline", "--help"),
     "test": ("--level", "--group", "--sound", "--help"),
 }
-
-_SENSITIVE_VALUE_FLAGS = frozenset({"--device-key", "--encryption-key"})
 
 
 def _is_option_token(token: str) -> bool:
@@ -125,27 +117,13 @@ def _flag_help(name: str) -> str:
     return f"Valid flags for {name}: {', '.join(_FLAG_SUMMARY[name])}; usage: {_USAGE[name]}"
 
 
-def _extract_argv_secrets(args: Sequence[str]) -> tuple[str, ...]:
-    """Capture any secret values passed on argv so even usage errors redact them."""
-    found: list[str] = []
-    pending = False
-    for token in args:
-        if pending:
-            pending = False
-            if not _is_option_token(token):
-                if token:
-                    found.append(token)
-                continue
-        if _is_option_token(token):
-            flag = _option_name(token)
-            if flag in _SENSITIVE_VALUE_FLAGS:
-                if "=" in token:
-                    val = token.split("=", 1)[1]
-                    if val:
-                        found.append(val)
-                else:
-                    pending = True
-    return tuple(found)
+def _missing_value_error(name: str, flag: str) -> CliError:
+    printable = _printable(flag)
+    return usage_error(
+        f"Flag {printable} for {name} needs a value.",
+        f"Write {printable} followed by a value, or {printable}=VALUE if the value "
+        f"starts with '-'; {_flag_help(name)}",
+    )
 
 
 def _parse_subcommand(name: str, tokens: Sequence[str]) -> ParsedCommand | None:
@@ -166,12 +144,7 @@ def _parse_subcommand(name: str, tokens: Sequence[str]) -> ParsedCommand | None:
                 options[pending] = token
                 pending = None
                 continue
-            errors.append(
-                usage_error(
-                    f"Flag {_printable(pending)} for {name} needs a value.",
-                    f"Write {_printable(pending)} followed by a value; {_flag_help(name)}",
-                )
-            )
+            errors.append(_missing_value_error(name, pending))
             pending = None
         if delimiter:
             if len(positionals) < max_pos:
@@ -241,12 +214,7 @@ def _parse_subcommand(name: str, tokens: Sequence[str]) -> ParsedCommand | None:
             )
 
     if pending is not None:
-        errors.append(
-            usage_error(
-                f"Flag {_printable(pending)} for {name} needs a value.",
-                f"Write {_printable(pending)} followed by a value; {_flag_help(name)}",
-            )
-        )
+        errors.append(_missing_value_error(name, pending))
     if help_requested:
         return None
     if errors:
@@ -328,10 +296,8 @@ def _command_help_document(name: str) -> dict[str, object]:
             "usage": _USAGE["config"],
             "flags": [
                 f"--server URL: Bark server URL (default: {DEFAULT_SERVER_URL})",
-                "--device-key-stdin: read device key from piped stdin (recommended)",
-                "--device-key KEY: set device key directly",
+                "--device-key-stdin: read device key from piped stdin",
                 "--encryption-key-stdin: read 16/24/32-character ASCII AES key from piped stdin",
-                "--encryption-key KEY: set 16/24/32-character ASCII AES key directly",
                 "--clear-encryption: remove stored encryption key",
                 "--help: show this help",
             ],
@@ -425,7 +391,7 @@ def _execute(args: Sequence[str], secrets: tuple[str, ...]) -> ExitCode:
         doc, code = commands.run_test(parsed, os.environ)
 
     # Re-collect secrets in case `config` just stored a new secret via stdin.
-    post_secrets = config.collect_secrets(os.environ, extra=secrets)
+    post_secrets = config.collect_secrets(os.environ)
     output.write_document(doc, secrets=post_secrets)
     return code
 
@@ -433,8 +399,7 @@ def _execute(args: Sequence[str], secrets: tuple[str, ...]) -> ExitCode:
 def main(argv: Sequence[str] | None = None) -> int:
     warnings.simplefilter("ignore")
     args = list(sys.argv[1:] if argv is None else argv)
-    argv_secrets = _extract_argv_secrets(args)
-    secrets = config.collect_secrets(os.environ, extra=argv_secrets)
+    secrets = config.collect_secrets(os.environ)
     try:
         return int(_execute(args, secrets))
     except CliError as error:

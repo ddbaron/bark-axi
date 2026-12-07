@@ -36,7 +36,8 @@ def _iter_files(roots: list[Path]) -> list[Path]:
         for path in sorted(root.rglob("*")):
             if not path.is_file():
                 continue
-            if any(part in _SKIP_DIRS or part.endswith(".egg-info") for part in path.parts):
+            relative_parts = path.relative_to(root).parts
+            if any(part in _SKIP_DIRS or part.endswith(".egg-info") for part in relative_parts):
                 continue
             if path.suffix in _CHECKED_SUFFIXES:
                 files.append(path)

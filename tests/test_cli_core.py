@@ -95,17 +95,31 @@ def test_flag_is_not_consumed_as_a_value(
 ) -> None:
     cfg_path = tmp_path / "config.json"
 
-    help_proc = run_cli("config", "--device-key", "--help")
+    help_proc = run_cli("config", "--server", "--help")
     assert help_proc.returncode == 0
     help_doc = decode_toon(help_proc.stdout)
     assert "usage" in help_doc
     assert any("--help" in str(flag) for flag in help_doc["flags"])
     assert not cfg_path.exists()
 
-    missing = run_cli("config", "--device-key", "--server", "https://bark.example.com")
+    missing = run_cli("config", "--server", "--clear-encryption", "--device-key-stdin")
     assert missing.returncode == 2
     assert "needs a value" in str(decode_toon(missing.stdout)["error"])
     assert not cfg_path.exists()
+
+
+def test_missing_value_hint_suggests_equals_form(
+    run_cli: Callable[..., subprocess.CompletedProcess[str]],
+) -> None:
+    trailing = run_cli("send", "--title")
+    assert trailing.returncode == 2
+    assert "--title=VALUE" in str(decode_toon(trailing.stdout)["help"])
+
+    followed = run_cli("send", "--title", "--level", "active", "body")
+    assert followed.returncode == 2
+    followed_doc = decode_toon(followed.stdout)
+    assert "--title" in str(followed_doc["error"])
+    assert "--title=VALUE" in str(followed_doc["help"])
 
 
 def test_unknown_command_and_flags_fail_with_exit_2(
@@ -150,6 +164,14 @@ def test_unknown_command_and_flags_fail_with_exit_2(
     removed_clear_iv = run_cli("config", "--clear-iv")
     assert removed_clear_iv.returncode == 2
     assert "Unknown flag" in str(decode_toon(removed_clear_iv.stdout)["error"])
+
+    direct_key = run_cli("config", "--device-key", "abc")
+    assert direct_key.returncode == 2
+    assert "Unknown flag" in str(decode_toon(direct_key.stdout)["error"])
+
+    direct_encryption_key = run_cli("config", "--encryption-key", "1234567890123456")
+    assert direct_encryption_key.returncode == 2
+    assert "Unknown flag" in str(decode_toon(direct_encryption_key.stdout)["error"])
 
     extra_version = run_cli("--version", "extra")
     assert extra_version.returncode == 2

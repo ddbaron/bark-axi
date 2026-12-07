@@ -305,25 +305,13 @@ def run_config(
     switches = parsed.switches
     stream = sys.stdin if stdin_stream is None else stdin_stream
 
-    if "--device-key" in opts and "--device-key-stdin" in switches:
-        raise usage_error(
-            "Cannot pass both --device-key and --device-key-stdin.",
-            "Use either --device-key-stdin (recommended) or --device-key <key>.",
-        )
-    if "--encryption-key" in opts and "--encryption-key-stdin" in switches:
-        raise usage_error(
-            "Cannot pass both --encryption-key and --encryption-key-stdin.",
-            "Use either --encryption-key-stdin (recommended) or --encryption-key <key>.",
-        )
     if "--device-key-stdin" in switches and "--encryption-key-stdin" in switches:
         raise usage_error(
             "Cannot read both --device-key-stdin and --encryption-key-stdin in one command.",
             f"Run {PROG} config --device-key-stdin and {PROG} config --encryption-key-stdin "
             "as separate commands.",
         )
-    if "--clear-encryption" in switches and (
-        "--encryption-key" in opts or "--encryption-key-stdin" in switches
-    ):
+    if "--clear-encryption" in switches and "--encryption-key-stdin" in switches:
         raise usage_error(
             "Cannot combine --clear-encryption with setting an encryption key.",
             "Either set an encryption key or clear it in a separate command.",
@@ -339,13 +327,16 @@ def run_config(
         ]
         return doc, ExitCode.OK
 
-    device_key = opts.get("--device-key")
-    if "--device-key-stdin" in switches:
-        device_key = _read_stdin_secret(stream, "--device-key-stdin")
-
-    encryption_key = opts.get("--encryption-key")
-    if "--encryption-key-stdin" in switches:
-        encryption_key = _read_stdin_secret(stream, "--encryption-key-stdin")
+    device_key = (
+        _read_stdin_secret(stream, "--device-key-stdin")
+        if "--device-key-stdin" in switches
+        else None
+    )
+    encryption_key = (
+        _read_stdin_secret(stream, "--encryption-key-stdin")
+        if "--encryption-key-stdin" in switches
+        else None
+    )
 
     updated = config.save_config_updates(
         environ,
@@ -375,6 +366,8 @@ def run_doctor(
         doc["config_permissions"] = "warning (readable by group or others; expected 0600)"
     elif cfg.config_exists and cfg.config_mode_ok is True:
         doc["config_permissions"] = "ok (0600)"
+    elif cfg.config_exists:
+        doc["config_permissions"] = "not verified on this platform"
     else:
         doc["config_permissions"] = "not created"
 

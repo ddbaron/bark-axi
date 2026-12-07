@@ -8,7 +8,10 @@ import subprocess
 from collections.abc import Callable
 from pathlib import Path
 
-from bark_axi import crypto
+import pytest
+
+from bark_axi import commands, crypto
+from bark_axi.contracts import ParsedCommand, ResolvedConfig, SecretValue, ServerEndpoint
 
 from .conftest import FakeBarkServer, decode_toon
 
@@ -297,6 +300,38 @@ def test_doctor_offline_and_unhealthy_cases(
     unhealthy = run_cli("doctor", env_overrides={"BARK_AXI_CONFIG": str(cfg_path)})
     assert unhealthy.returncode == 1
     assert decode_toon(unhealthy.stdout)["server_reachability"] == "unreachable"
+
+
+def test_doctor_reports_permissions_unverified_without_posix_mode(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    cfg = ResolvedConfig(
+        config_path=tmp_path / "config.json",
+        config_exists=True,
+        config_mode_ok=None,
+        server=ServerEndpoint(
+            url="https://api.day.app",
+            scheme="https",
+            host="api.day.app",
+            port=None,
+            base_path="",
+            is_loopback=False,
+            source="default",
+        ),
+        device_key=SecretValue("fake-key", "config"),
+        encryption_key=None,
+        encryption_algorithm=None,
+    )
+    monkeypatch.setattr(commands.config, "load_config", lambda environ: cfg)
+    parsed = ParsedCommand(
+        name="doctor", positionals=(), options={}, switches=frozenset({"--offline"})
+    )
+
+    doc, code = commands.run_doctor(parsed, {})
+    assert code == 0
+    assert doc["config_exists"] is True
+    assert doc["config_permissions"] == "not verified on this platform"
 
 
 def test_explicit_test_send(
