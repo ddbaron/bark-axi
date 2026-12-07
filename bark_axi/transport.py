@@ -70,8 +70,16 @@ def _translate_http_error(
     endpoint: ServerEndpoint,
     status: int,
     bark_message: str | None,
+    *,
+    from_body: bool = False,
 ) -> CliError:
+    label = f"Bark response code {status}" if from_body else f"HTTP {status}"
     if 300 <= status <= 399:
+        if from_body:
+            return failure(
+                f"Bark server {endpoint.url} returned {label}.",
+                f"Run {PROG} doctor to verify server health.",
+            )
         return failure(
             f"Bark server {endpoint.url} answered with HTTP {status} redirect, "
             f"which {PROG} refuses to follow.",
@@ -82,51 +90,51 @@ def _translate_http_error(
     if status == 400:
         if "device token" in lower_msg or "key" in lower_msg:
             return failure(
-                "Bark server rejected the device key as unknown or unregistered (HTTP 400).",
+                f"Bark server rejected the device key as unknown or unregistered ({label}).",
                 f"Copy the current device key from the Bark iOS app and run "
                 f"{PROG} config --device-key-stdin.",
             )
         return failure(
-            "Bark server rejected the push request as invalid (HTTP 400).",
+            f"Bark server rejected the push request as invalid ({label}).",
             f"Check your message flags and server configuration, then run {PROG} doctor.",
         )
     if status in (401, 403):
         return failure(
-            f"Bark server refused the request (HTTP {status}).",
+            f"Bark server refused the request ({label}).",
             "Check server access controls or authentication configuration.",
         )
     if status == 404:
         return failure(
-            f"Bark endpoint not found on {endpoint.url} (HTTP 404).",
+            f"Bark endpoint not found on {endpoint.url} ({label}).",
             f"Verify the server URL with {PROG} config --server <url> and run {PROG} doctor.",
         )
     if status in (408, 504):
         return failure(
-            f"Bark server timed out before completing the request (HTTP {status}).",
+            f"Bark server timed out before completing the request ({label}).",
             "Retry the command; if using a self-hosted server, check its logs.",
         )
     if status == 413:
         return failure(
-            "Notification payload was too large for the Bark server (HTTP 413).",
+            f"Notification payload was too large for the Bark server ({label}).",
             "Shorten the title, body, or icon/URL fields and retry.",
         )
     if status == 429:
         return failure(
-            "Rate limit reached on the Bark server (HTTP 429).",
+            f"Rate limit reached on the Bark server ({label}).",
             "Wait briefly before sending another notification.",
         )
     if 500 <= status <= 599:
         if "apns" in lower_msg or "baddevicetoken" in lower_msg:
             return failure(
-                f"Bark server failed to deliver the push via APNs (HTTP {status}).",
+                f"Bark server failed to deliver the push via APNs ({label}).",
                 "Verify the device is registered in the Bark app or check self-hosted APNs config.",
             )
         return failure(
-            f"Bark server reported a server error (HTTP {status}).",
+            f"Bark server reported a server error ({label}).",
             f"Check server health with {PROG} doctor and retry.",
         )
     return failure(
-        f"Unexpected HTTP status {status} from Bark server {endpoint.url}.",
+        f"Unexpected {label} from Bark server {endpoint.url}.",
         f"Run {PROG} doctor to verify server health.",
     )
 
@@ -259,7 +267,7 @@ def _request_json(
         raise _unusable_response_error(endpoint)
 
     if bark_code != 200:
-        raise _translate_http_error(endpoint, bark_code, bark_message)
+        raise _translate_http_error(endpoint, bark_code, bark_message, from_body=True)
 
     return BarkResponse(
         http_status=status,

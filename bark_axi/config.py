@@ -159,6 +159,12 @@ def _read_config_file(path: Path) -> tuple[dict[str, str], bool, bool | None]:
     if os.name == "posix":
         mode_ok = (stat.S_IMODE(st.st_mode) & 0o077) == 0
 
+    if st.st_size > MAX_CONFIG_BYTES:
+        raise failure(
+            f"Config file {display_path(path)} is too large.",
+            f"Remove {display_path(path)} and recreate it with {PROG} config.",
+        )
+
     try:
         raw = path.read_bytes()
     except OSError:
@@ -166,12 +172,6 @@ def _read_config_file(path: Path) -> tuple[dict[str, str], bool, bool | None]:
             f"Could not read config file {display_path(path)}.",
             f"Check file permissions on {display_path(path)} or recreate it with {PROG} config.",
         ) from None
-
-    if len(raw) > MAX_CONFIG_BYTES:
-        raise failure(
-            f"Config file {display_path(path)} is too large.",
-            f"Recreate the config file with {PROG} config.",
-        )
 
     try:
         parsed = json.loads(raw.decode("utf-8"))
@@ -358,15 +358,14 @@ def collect_secrets(
 
     try:
         path = resolve_config_path(environ, home)
-        if path.exists():
+        if path.stat().st_size <= MAX_CONFIG_BYTES:
             raw = path.read_bytes()
-            if len(raw) <= MAX_CONFIG_BYTES:
-                parsed = json.loads(raw.decode("utf-8"))
-                if isinstance(parsed, dict):
-                    for key in ("device_key", "encryption_key"):
-                        val = parsed.get(key)
-                        if isinstance(val, str) and val:
-                            found.append(val)
+            parsed = json.loads(raw.decode("utf-8"))
+            if isinstance(parsed, dict):
+                for key in ("device_key", "encryption_key"):
+                    val = parsed.get(key)
+                    if isinstance(val, str) and val:
+                        found.append(val)
     except Exception:
         pass
 

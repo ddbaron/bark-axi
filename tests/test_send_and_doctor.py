@@ -299,6 +299,7 @@ def test_send_translates_server_errors_and_redacts_echoed_secrets(
     assert secret_key not in proc_400.stdout
     doc = decode_toon(proc_400.stdout)
     assert "device key" in str(doc["error"]).lower()
+    assert "HTTP 400" in str(doc["error"])
 
     fake_bark.state.push_status = 200
     fake_bark.state.push_body = None
@@ -315,6 +316,35 @@ def test_send_translates_server_errors_and_redacts_echoed_secrets(
     proc_500 = run_cli("send", "hello", env_overrides=env)
     assert proc_500.returncode == 1
     assert "APNs" in str(decode_toon(proc_500.stdout)["error"])
+
+
+@pytest.mark.parametrize("body_code", [400, 302])
+def test_send_reports_bark_body_code_not_http_status(
+    fake_bark: FakeBarkServer,
+    run_cli: Callable[..., subprocess.CompletedProcess[str]],
+    body_code: int,
+) -> None:
+    fake_bark.state.push_status = 200
+    fake_bark.state.push_body = json.dumps(
+        {
+            "code": body_code,
+            "message": "failed to get device token for bad-key",
+            "timestamp": 1700000020,
+        }
+    ).encode("utf-8")
+    proc = run_cli(
+        "send",
+        "hello",
+        env_overrides={
+            "BARK_AXI_SERVER": fake_bark.url,
+            "BARK_AXI_DEVICE_KEY": "bad-key",
+        },
+    )
+    assert proc.returncode == 1
+    error = str(decode_toon(proc.stdout)["error"])
+    assert f"Bark response code {body_code}" in error
+    assert f"HTTP {body_code}" not in error
+    assert "redirect" not in error.lower()
 
 
 def test_doctor_checks_ping_without_sending_push(

@@ -9,6 +9,8 @@ import subprocess
 from collections.abc import Callable
 from pathlib import Path
 
+from bark_axi.contracts import MAX_CONFIG_BYTES
+
 from .conftest import decode_toon
 
 
@@ -184,3 +186,26 @@ def test_config_validation_and_redaction_on_error(
     both_stdin = run_cli("config", "--device-key-stdin", "--encryption-key-stdin", stdin_text="abc")
     assert both_stdin.returncode == 2
     assert "abc" not in both_stdin.stdout
+
+
+def test_oversized_config_fails_cleanly_with_recovery_hint(
+    run_cli: Callable[..., subprocess.CompletedProcess[str]],
+    tmp_path: Path,
+) -> None:
+    cfg_path = tmp_path / "config.json"
+    cfg_path.write_bytes(b"{" + b" " * (MAX_CONFIG_BYTES + 1) + b"}")
+    os.chmod(cfg_path, 0o600)
+    env = {"BARK_AXI_CONFIG": str(cfg_path)}
+
+    show = run_cli("config", env_overrides=env)
+    assert show.returncode == 1
+    doc = decode_toon(show.stdout)
+    assert "too large" in str(doc["error"])
+    assert "Remove" in str(doc["help"])
+    assert "config.json" in str(doc["help"])
+
+    update = run_cli("config", "--server", "https://bark.example.com", env_overrides=env)
+    assert update.returncode == 1
+    update_doc = decode_toon(update.stdout)
+    assert "too large" in str(update_doc["error"])
+    assert "Remove" in str(update_doc["help"])
