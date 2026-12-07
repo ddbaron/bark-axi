@@ -1,0 +1,290 @@
+"""Offline end-to-end tests for send, test, and doctor against a fake Bark HTTP server."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+from collections.abc import Callable
+from pathlib import Path
+
+from bark_axi import crypto
+
+from .conftest import FakeBarkServer, decode_toon
+
+
+def test_send_plaintext_all_flags(
+    fake_bark: FakeBarkServer,
+    run_cli: Callable[..., subprocess.CompletedProcess[str]],
+) -> None:
+    secret_key = "fake-key-alpha-123"
+    proc = run_cli(
+        "send",
+        "--title",
+        "PR Ready",
+        "--subtitle",
+        "bark-axi",
+        "--level",
+        "timeSensitive",
+        "--group",
+        "ci",
+        "--url",
+        "https://github.com/ddbaron/bark-axi/pull/1",
+        "--sound",
+        "birdsong",
+        "--icon",
+        "https://example.com/icon.png",
+        "--badge",
+        "3",
+        "--call",
+        "--copy",
+        "pr-1",
+        "--auto-copy",
+        "All checks passed",
+        env_overrides={
+            "BARK_AXI_SERVER": fake_bark.url,
+            "BARK_AXI_DEVICE_KEY": secret_key,
+        },
+    )
+    assert proc.returncode == 0
+    assert proc.stderr == ""
+    assert secret_key not in proc.stdout
+    doc = decode_toon(proc.stdout)
+    assert doc["status"] == "sent"
+    assert doc["encrypted"] is False
+    assert doc["level"] == "timeSensitive"
+    assert doc["group"] == "ci"
+    assert doc["timestamp"] == 1700000001
+
+    assert len(fake_bark.state.requests) == 1
+    req = fake_bark.state.requests[0]
+    assert req.method == "POST"
+    assert req.path == "/push"
+    assert req.body_json == {
+        "device_key": secret_key,
+        "body": "All checks passed",
+        "title": "PR Ready",
+        "subtitle": "bark-axi",
+        "level": "timeSensitive",
+        "group": "ci",
+        "url": "https://github.com/ddbaron/bark-axi/pull/1",
+        "sound": "birdsong",
+        "icon": "https://example.com/icon.png",
+        "badge": 3,
+        "call": "1",
+        "copy": "pr-1",
+        "autoCopy": "1",
+    }
+
+
+def test_send_encrypted_hides_plaintext_and_decrypts_cleanly(
+    fake_bark: FakeBarkServer,
+    run_cli: Callable[..., subprocess.CompletedProcess[str]],
+) -> None:
+    device_key = "fake-device-key-enc"
+    aes_key = "12345678901234567890123456789012"
+    proc = run_cli(
+        "send",
+        "--title",
+        "Secret Deploy",
+        "--group",
+        "ops",
+        "--body",
+        "Production token rotation succeeded",
+        env_overrides={
+            "BARK_AXI_SERVER": fake_bark.url,
+            "BARK_AXI_DEVICE_KEY": device_key,
+            "BARK_AXI_ENCRYPTION_KEY": aes_key,
+        },
+    )
+    assert proc.returncode == 0
+    assert device_key not in proc.stdout
+    assert aes_key not in proc.stdout
+    doc = decode_toon(proc.stdout)
+    assert doc["status"] == "sent"
+    assert doc["encrypted"] is True
+    assert doc["cipher"] == "aes-256-cbc"
+
+    assert len(fake_bark.state.requests) == 1
+    req = fake_bark.state.requests[0]
+    assert req.body_json is not None
+    assert set(req.body_json.keys()) == {"device_key", "ciphertext", "iv"}
+    assert req.body_json["device_key"] == device_key
+    assert b"Secret Deploy" not in req.body_raw
+    assert b"Production token rotation" not in req.body_raw
+
+    decrypted = crypto.decrypt_payload(
+        str(req.body_json["ciphertext"]),
+        aes_key,
+        str(req.body_json["iv"]),
+    )
+    assert decrypted == {
+        "body": "Production token rotation succeeded",
+        "title": "Secret Deploy",
+        "group": "ops",
+    }
+
+
+def test_send_validation_errors(
+    run_cli: Callable[..., subprocess.CompletedProcess[str]],
+) -> None:
+    empty = run_cli("send")
+    assert empty.returncode == 2
+    assert "required" in str(decode_toon(empty.stdout)["error"])
+
+    both = run_cli("send", "--body", "a", "b")
+    assert both.returncode == 2
+
+    bad_level = run_cli("send", "--level", "time-sensitive", "hello")
+    assert bad_level.returncode == 2
+    assert "timeSensitive" in str(decode_toon(bad_level.stdout)["help"])
+
+    bad_badge = run_cli("send", "--badge", "-1", "hello")
+    assert bad_badge.returncode == 2
+
+    bad_icon = run_cli("send", "--icon", "file:///etc/passwd", "hello")
+    assert bad_icon.returncode == 2
+
+    missing_key = run_cli("send", "hello")
+    assert missing_key.returncode == 1
+    assert "No Bark device key" in str(decode_toon(missing_key.stdout)["error"])
+
+
+def test_send_translates_server_errors_and_redacts_echoed_secrets(
+    fake_bark: FakeBarkServer,
+    run_cli: Callable[..., subprocess.CompletedProcess[str]],
+) -> None:
+    secret_key = "super-secret-device-key-xyz"
+    env = {
+        "BARK_AXI_SERVER": fake_bark.url,
+        "BARK_AXI_DEVICE_KEY": secret_key,
+    }
+
+    fake_bark.state.push_status = 400
+    fake_bark.state.push_body = json.dumps(
+        {
+            "code": 400,
+            "message": f"failed to get device token for {secret_key}",
+            "timestamp": 1700000010,
+        }
+    ).encode("utf-8")
+    proc_400 = run_cli("send", "hello", env_overrides=env)
+    assert proc_400.returncode == 1
+    assert secret_key not in proc_400.stdout
+    doc = decode_toon(proc_400.stdout)
+    assert "device key" in str(doc["error"]).lower()
+
+    fake_bark.state.push_status = 200
+    fake_bark.state.push_body = None
+    fake_bark.state.redirect_location = "https://evil.example.com/push"
+    proc_302 = run_cli("send", "hello", env_overrides=env)
+    assert proc_302.returncode == 1
+    assert "redirect" in str(decode_toon(proc_302.stdout)["error"]).lower()
+
+    fake_bark.state.redirect_location = None
+    fake_bark.state.push_status = 500
+    fake_bark.state.push_body = json.dumps(
+        {"code": 500, "message": "push failed: APNS push failed: BadDeviceToken"}
+    ).encode("utf-8")
+    proc_500 = run_cli("send", "hello", env_overrides=env)
+    assert proc_500.returncode == 1
+    assert "APNs" in str(decode_toon(proc_500.stdout)["error"])
+
+
+def test_doctor_checks_ping_without_sending_push(
+    fake_bark: FakeBarkServer,
+    run_cli: Callable[..., subprocess.CompletedProcess[str]],
+    tmp_path: Path,
+) -> None:
+    secret_key = "doctor-secret-key"
+    cfg_path = tmp_path / "config.json"
+    cfg_path.write_text(
+        json.dumps({"server": fake_bark.url, "device_key": secret_key}),
+        encoding="utf-8",
+    )
+    os.chmod(cfg_path, 0o600)
+
+    proc = run_cli("doctor", env_overrides={"BARK_AXI_CONFIG": str(cfg_path)})
+    assert proc.returncode == 0
+    assert secret_key not in proc.stdout
+    doc = decode_toon(proc.stdout)
+    assert doc["status"] == "ok"
+    assert doc["push_sent"] is False
+    assert "reachable" in str(doc["server_reachability"])
+    assert len(fake_bark.state.requests) == 1
+    assert fake_bark.state.requests[0].method == "GET"
+    assert fake_bark.state.requests[0].path == "/ping"
+
+
+def test_doctor_offline_and_unhealthy_cases(
+    fake_bark: FakeBarkServer,
+    run_cli: Callable[..., subprocess.CompletedProcess[str]],
+    tmp_path: Path,
+) -> None:
+    cfg_path = tmp_path / "config.json"
+    cfg_path.write_text(
+        json.dumps({"server": fake_bark.url, "device_key": "fake-key"}),
+        encoding="utf-8",
+    )
+    os.chmod(cfg_path, 0o644)
+
+    offline = run_cli("doctor", "--offline", env_overrides={"BARK_AXI_CONFIG": str(cfg_path)})
+    assert offline.returncode == 0
+    doc = decode_toon(offline.stdout)
+    assert doc["server_reachability"] == "skipped (--offline)"
+    if os.name == "posix":
+        assert "warning" in str(doc["config_permissions"])
+    assert len(fake_bark.state.requests) == 0
+
+    # Unreachable server fails doctor with exit 1.
+    fake_bark.state.ping_status = 503
+    unhealthy = run_cli("doctor", env_overrides={"BARK_AXI_CONFIG": str(cfg_path)})
+    assert unhealthy.returncode == 1
+    assert decode_toon(unhealthy.stdout)["server_reachability"] == "unreachable"
+
+
+def test_explicit_test_send(
+    fake_bark: FakeBarkServer,
+    run_cli: Callable[..., subprocess.CompletedProcess[str]],
+) -> None:
+    proc = run_cli(
+        "test",
+        "--level",
+        "passive",
+        "--group",
+        "diagnostics",
+        env_overrides={
+            "BARK_AXI_SERVER": fake_bark.url,
+            "BARK_AXI_DEVICE_KEY": "test-device-key",
+        },
+    )
+    assert proc.returncode == 0
+    doc = decode_toon(proc.stdout)
+    assert doc["status"] == "test-sent"
+    assert doc["level"] == "passive"
+    assert doc["group"] == "diagnostics"
+    assert len(fake_bark.state.requests) == 1
+    req = fake_bark.state.requests[0]
+    assert req.path == "/push"
+    assert req.body_json is not None
+    assert req.body_json["title"] == "bark-axi test"
+    assert req.body_json["level"] == "passive"
+
+
+def test_reverse_proxy_base_path_supported(
+    run_cli: Callable[..., subprocess.CompletedProcess[str]],
+) -> None:
+    proxied = FakeBarkServer(base_path="/bark")
+    try:
+        proc = run_cli(
+            "doctor",
+            env_overrides={
+                "BARK_AXI_SERVER": proxied.url,
+                "BARK_AXI_DEVICE_KEY": "proxy-key",
+            },
+        )
+        assert proc.returncode == 0
+        assert len(proxied.state.requests) == 1
+        assert proxied.state.requests[0].path == "/bark/ping"
+    finally:
+        proxied.close()

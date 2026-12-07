@@ -1,0 +1,157 @@
+"""Tests for bark-axi config persistence, 0600 permissions, env precedence, and redaction."""
+
+from __future__ import annotations
+
+import json
+import os
+import stat
+import subprocess
+from collections.abc import Callable
+from pathlib import Path
+
+from .conftest import decode_toon
+
+
+def test_config_stores_0600_and_never_prints_secrets(
+    run_cli: Callable[..., subprocess.CompletedProcess[str]],
+    tmp_path: Path,
+) -> None:
+    cfg_path = tmp_path / "subdir" / "config.json"
+    env = {"BARK_AXI_CONFIG": str(cfg_path)}
+    secret_device_key = "fake-device-key-987654321"
+    secret_aes_key = "0123456789abcdef"
+    secret_iv = "abcdef0123456789"
+
+    proc1 = run_cli(
+        "config",
+        "--server",
+        "https://bark.example.com/",
+        "--device-key-stdin",
+        env_overrides=env,
+        stdin_text=secret_device_key + "\n",
+    )
+    assert proc1.returncode == 0
+    assert secret_device_key not in proc1.stdout
+    assert secret_device_key not in proc1.stderr
+    doc1 = decode_toon(proc1.stdout)
+    assert doc1["status"] == "updated"
+    assert doc1["server"] == "https://bark.example.com"
+    assert doc1["device_key"] == "configured (config)"
+
+    if os.name == "posix":
+        file_mode = stat.S_IMODE(cfg_path.stat().st_mode)
+        dir_mode = stat.S_IMODE(cfg_path.parent.stat().st_mode)
+        assert file_mode == 0o600
+        assert dir_mode == 0o700
+
+    proc2 = run_cli(
+        "config",
+        "--encryption-key-stdin",
+        "--encryption-iv",
+        secret_iv,
+        env_overrides=env,
+        stdin_text=secret_aes_key,
+    )
+    assert proc2.returncode == 0
+    for secret in (secret_device_key, secret_aes_key, secret_iv):
+        assert secret not in proc2.stdout
+        assert secret not in proc2.stderr
+    doc2 = decode_toon(proc2.stdout)
+    assert "aes-128-cbc" in str(doc2["encryption"])
+    assert "static (config)" in str(doc2["encryption"])
+
+    stored = json.loads(cfg_path.read_text(encoding="utf-8"))
+    assert stored["device_key"] == secret_device_key
+    assert stored["encryption_key"] == secret_aes_key
+    assert stored["encryption_iv"] == secret_iv
+
+    # Viewing config never prints secrets.
+    show = run_cli("config", env_overrides=env)
+    assert show.returncode == 0
+    for secret in (secret_device_key, secret_aes_key, secret_iv):
+        assert secret not in show.stdout
+
+
+def test_env_vars_override_config_file(
+    run_cli: Callable[..., subprocess.CompletedProcess[str]],
+    tmp_path: Path,
+) -> None:
+    cfg_path = tmp_path / "config.json"
+    cfg_path.write_text(
+        json.dumps(
+            {
+                "server": "https://config.example.com",
+                "device_key": "config-key",
+            }
+        ),
+        encoding="utf-8",
+    )
+    os.chmod(cfg_path, 0o600)
+
+    proc = run_cli(
+        "config",
+        env_overrides={
+            "BARK_AXI_CONFIG": str(cfg_path),
+            "BARK_AXI_SERVER": "https://env.example.com/bark/",
+            "BARK_AXI_DEVICE_KEY": "env-secret-key",
+            "BARK_AXI_ENCRYPTION_KEY": "0123456789abcdef0123456789abcdef",
+        },
+    )
+    assert proc.returncode == 0
+    assert "env-secret-key" not in proc.stdout
+    assert "0123456789abcdef0123456789abcdef" not in proc.stdout
+    doc = decode_toon(proc.stdout)
+    assert doc["server"] == "https://env.example.com/bark"
+    assert doc["server_source"] == "env"
+    assert doc["device_key"] == "configured (env)"
+    assert "aes-256-cbc" in str(doc["encryption"])
+    assert "dynamic (random per push)" in str(doc["encryption"])
+
+
+def test_clear_iv_and_clear_encryption(
+    run_cli: Callable[..., subprocess.CompletedProcess[str]],
+    tmp_path: Path,
+) -> None:
+    cfg_path = tmp_path / "config.json"
+    env = {"BARK_AXI_CONFIG": str(cfg_path)}
+    run_cli(
+        "config",
+        "--device-key",
+        "key-1",
+        "--encryption-key",
+        "1234567890123456",
+        "--encryption-iv",
+        "1234567890123456",
+        env_overrides=env,
+    )
+
+    cleared_iv = run_cli("config", "--clear-iv", env_overrides=env)
+    assert cleared_iv.returncode == 0
+    doc_iv = decode_toon(cleared_iv.stdout)
+    assert "dynamic (random per push)" in str(doc_iv["encryption"])
+
+    cleared_enc = run_cli("config", "--clear-encryption", env_overrides=env)
+    assert cleared_enc.returncode == 0
+    doc_enc = decode_toon(cleared_enc.stdout)
+    assert doc_enc["encryption"] == "disabled"
+
+
+def test_config_validation_and_redaction_on_error(
+    run_cli: Callable[..., subprocess.CompletedProcess[str]],
+) -> None:
+    bad_key = run_cli("config", "--encryption-key", "too-short")
+    assert bad_key.returncode == 1
+    assert "too-short" not in bad_key.stdout
+    doc = decode_toon(bad_key.stdout)
+    assert "invalid length" in str(doc["error"])
+
+    bad_iv = run_cli("config", "--encryption-iv", "short-iv")
+    assert bad_iv.returncode == 1
+    assert "short-iv" not in bad_iv.stdout
+
+    bad_server = run_cli("config", "--server", "ftp://example.com")
+    assert bad_server.returncode == 1
+
+    conflict = run_cli("config", "--device-key", "abc", "--device-key-stdin", stdin_text="abc")
+    assert conflict.returncode == 2
+    assert "abc" not in conflict.stdout
