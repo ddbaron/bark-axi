@@ -98,6 +98,11 @@ def validate_server_url(raw: str, source: str) -> ServerEndpoint:
             f"Server URL from {source} must include a host and no username or password.",
             f"Use a clean server URL such as {DEFAULT_SERVER_URL}.",
         )
+    if port is not None and not 1 <= port <= 65535:
+        raise failure(
+            f"Server URL from {source} has an invalid port.",
+            f"Use a port between 1 and 65535, for example {DEFAULT_SERVER_URL}.",
+        )
 
     base_path = parts.path.rstrip("/")
     hostname = parts.hostname
@@ -301,6 +306,12 @@ def save_config_updates(
 
 def _write_secure_json(path: Path, data: Mapping[str, str]) -> None:
     """Write JSON atomically, creating its directory at 0700 and the file at 0600."""
+    payload = (json.dumps(data, indent=2, sort_keys=True) + "\n").encode("utf-8")
+    if len(payload) > MAX_CONFIG_BYTES:
+        raise usage_error(
+            "Configuration is too large to store.",
+            f"Shorten the server URL or keys so the config stays under {MAX_CONFIG_BYTES} bytes.",
+        )
     parent = path.parent
     try:
         try:
@@ -316,7 +327,6 @@ def _write_secure_json(path: Path, data: Mapping[str, str]) -> None:
             f"Check directory permissions or set {CONFIG_PATH_ENV} to a writable path.",
         ) from None
 
-    payload = (json.dumps(data, indent=2, sort_keys=True) + "\n").encode("utf-8")
     tmp_path: Path | None = None
     try:
         fd, raw_tmp = tempfile.mkstemp(prefix=".bark-axi-", suffix=".tmp", dir=str(parent))

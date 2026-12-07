@@ -188,6 +188,66 @@ def test_config_validation_and_redaction_on_error(
     assert "abc" not in both_stdin.stdout
 
 
+def test_oversized_config_update_is_refused_and_preserves_existing(
+    run_cli: Callable[..., subprocess.CompletedProcess[str]],
+    tmp_path: Path,
+) -> None:
+    cfg_path = tmp_path / "config.json"
+    env = {"BARK_AXI_CONFIG": str(cfg_path)}
+    initial = run_cli("config", "--device-key-stdin", env_overrides=env, stdin_text="original-key")
+    assert initial.returncode == 0
+    original_bytes = cfg_path.read_bytes()
+
+    oversized_stdin = run_cli(
+        "config",
+        "--device-key-stdin",
+        env_overrides=env,
+        stdin_text="k" * (MAX_CONFIG_BYTES + 100),
+    )
+    assert oversized_stdin.returncode == 2
+    assert "too large" in str(decode_toon(oversized_stdin.stdout)["error"]).lower()
+    assert cfg_path.read_bytes() == original_bytes
+
+    oversized_server = run_cli(
+        "config",
+        "--server",
+        "https://example.com/" + "a" * (MAX_CONFIG_BYTES + 100),
+        env_overrides=env,
+    )
+    assert oversized_server.returncode == 2
+    assert "too large" in str(decode_toon(oversized_server.stdout)["error"]).lower()
+    assert cfg_path.read_bytes() == original_bytes
+
+    after = run_cli("config", env_overrides=env)
+    assert after.returncode == 0
+    assert decode_toon(after.stdout)["device_key"] == "configured (config)"
+
+
+def test_server_url_port_zero_is_rejected(
+    run_cli: Callable[..., subprocess.CompletedProcess[str]],
+    tmp_path: Path,
+) -> None:
+    cfg_path = tmp_path / "config.json"
+    proc = run_cli(
+        "config",
+        "--server",
+        "https://example.com:0",
+        env_overrides={"BARK_AXI_CONFIG": str(cfg_path)},
+    )
+    assert proc.returncode == 2
+    assert "port" in str(decode_toon(proc.stdout)["error"]).lower()
+    assert not cfg_path.exists()
+
+    env_proc = run_cli(
+        "config",
+        env_overrides={
+            "BARK_AXI_CONFIG": str(cfg_path),
+            "BARK_AXI_SERVER": "https://example.com:0",
+        },
+    )
+    assert env_proc.returncode == 1
+
+
 def test_oversized_config_fails_cleanly_with_recovery_hint(
     run_cli: Callable[..., subprocess.CompletedProcess[str]],
     tmp_path: Path,

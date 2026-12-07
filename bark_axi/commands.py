@@ -13,6 +13,7 @@ from typing import TextIO
 from . import config, crypto, transport
 from .contracts import (
     DEVICE_KEY_ENV,
+    MAX_CONFIG_BYTES,
     PROG,
     VALID_LEVELS,
     CliError,
@@ -331,7 +332,12 @@ def _read_stdin_secret(stream: TextIO, flag_name: str) -> str:
             f"{flag_name} requires piped stdin and does not prompt interactively.",
             f"Pipe the secret into stdin, e.g. printf '%s' \"$KEY\" | {PROG} config {flag_name}.",
         )
-    raw = stream.read().rstrip("\r\n")
+    raw = stream.read(MAX_CONFIG_BYTES + 1).rstrip("\r\n")
+    if len(raw) > MAX_CONFIG_BYTES:
+        raise usage_error(
+            f"Input for {flag_name} is too large.",
+            f"Pipe at most {MAX_CONFIG_BYTES} bytes into stdin for {flag_name}.",
+        )
     if not raw:
         raise usage_error(
             f"No input received on stdin for {flag_name}.",
