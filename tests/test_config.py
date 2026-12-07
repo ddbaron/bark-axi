@@ -188,6 +188,49 @@ def test_config_validation_and_redaction_on_error(
     assert "abc" not in both_stdin.stdout
 
 
+def test_invalid_preserved_config_fields_block_update(
+    run_cli: Callable[..., subprocess.CompletedProcess[str]],
+    tmp_path: Path,
+) -> None:
+    cfg_path = tmp_path / "config.json"
+    env = {"BARK_AXI_CONFIG": str(cfg_path)}
+
+    cfg_path.write_text(json.dumps({"device_key": "bad key"}), encoding="utf-8")
+    os.chmod(cfg_path, 0o600)
+    before = cfg_path.read_bytes()
+    device_key_update = run_cli("config", "--server", "https://bark.example.com", env_overrides=env)
+    assert device_key_update.returncode == 1
+    assert cfg_path.read_bytes() == before
+
+    cfg_path.write_text(
+        json.dumps({"server": "ftp://example.com", "device_key": "good-key"}),
+        encoding="utf-8",
+    )
+    os.chmod(cfg_path, 0o600)
+    before = cfg_path.read_bytes()
+    server_update = run_cli("config", "--device-key-stdin", env_overrides=env, stdin_text="new-key")
+    assert server_update.returncode == 1
+    assert cfg_path.read_bytes() == before
+
+    cfg_path.write_text(
+        json.dumps(
+            {
+                "server": "https://bark.example.com",
+                "device_key": "good-key",
+                "encryption_key": "short",
+            }
+        ),
+        encoding="utf-8",
+    )
+    os.chmod(cfg_path, 0o600)
+    before = cfg_path.read_bytes()
+    encryption_key_update = run_cli(
+        "config", "--server", "https://bark.example.com", env_overrides=env
+    )
+    assert encryption_key_update.returncode == 1
+    assert cfg_path.read_bytes() == before
+
+
 def test_oversized_config_update_is_refused_and_preserves_existing(
     run_cli: Callable[..., subprocess.CompletedProcess[str]],
     tmp_path: Path,

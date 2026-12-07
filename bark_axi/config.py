@@ -300,6 +300,19 @@ def save_config_updates(
     except CliError as err:
         raise usage_error(err.message, err.help_line) from None
 
+    if server is None and updated.get("server", "").strip():
+        validate_server_url(updated["server"], "config file")
+    if device_key is None and updated.get("device_key", "").strip():
+        validate_device_key(updated["device_key"], "config file")
+    if encryption_key is None and not clear_encryption and updated.get("encryption_key", "") != "":
+        preserved_key = updated["encryption_key"]
+        if _has_controls(preserved_key):
+            raise failure(
+                "Encryption key from config file contains control characters.",
+                f"Reconfigure it with {PROG} config --encryption-key-stdin.",
+            )
+        validate_encryption_key(preserved_key, "config file")
+
     _write_secure_json(path, updated)
     return load_config(environ, home)
 

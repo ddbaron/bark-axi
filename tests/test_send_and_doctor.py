@@ -190,7 +190,9 @@ def test_send_rejects_malformed_http_urls(
 ) -> None:
     proc = run_cli("send", flag, value, "hello")
     assert proc.returncode == 2
-    assert flag in str(decode_toon(proc.stdout)["error"])
+    doc = decode_toon(proc.stdout)
+    assert flag in str(doc["error"])
+    assert "port" in (str(doc["error"]) + " " + str(doc["help"])).lower()
 
 
 def test_send_accepts_http_url_with_port(

@@ -51,7 +51,7 @@ def _validate_http_url(parts: urllib.parse.SplitResult, flag_name: str) -> None:
     except ValueError:
         raise usage_error(
             f"Invalid URL for {flag_name}.",
-            f"Provide a valid URL without spaces or control characters for {flag_name}.",
+            f"Pass a URL with a valid host and optional port 1-65535 to {flag_name}.",
         ) from None
     if not hostname or (port is not None and not 1 <= port <= 65535):
         raise usage_error(
@@ -73,7 +73,7 @@ def _validate_url(raw: str, flag_name: str, *, http_only: bool) -> str:
     except ValueError:
         raise usage_error(
             f"Invalid URL for {flag_name}.",
-            f"Provide a valid URL without spaces or control characters for {flag_name}.",
+            f"Pass a URL with a valid host and optional port 1-65535 to {flag_name}.",
         ) from None
     scheme = parts.scheme.lower()
     if http_only:
