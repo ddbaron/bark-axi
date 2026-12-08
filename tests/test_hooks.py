@@ -127,6 +127,7 @@ def test_setup_hook_lifecycle_and_native_command(
     preview = setup("--dry-run")
     assert preview["would_change"] is True
     assert preview["changed"] is False
+    assert preview["claude_code"] == preview["codex"] == preview["opencode"] == "installed"
     assert list(project.iterdir()) == []
     missing = setup("--status")
     assert missing["claude_code"] == missing["codex"] == missing["opencode"] == "missing"
@@ -147,10 +148,14 @@ def test_setup_hook_lifecycle_and_native_command(
     }
     claude.parent.mkdir()
     claude.write_text(json.dumps(unrelated), encoding="utf-8")
-    assert setup()["changed"] is True
+    installed = setup()
+    assert installed["changed"] is True
+    assert installed["claude_code"] == installed["codex"] == installed["opencode"] == "installed"
     state = setup("--status")
     assert state["claude_code"] == state["codex"] == state["opencode"] == "installed"
-    assert setup()["changed"] is False
+    unchanged = setup()
+    assert unchanged["changed"] is False
+    assert unchanged["claude_code"] == unchanged["codex"] == unchanged["opencode"] == "unchanged"
     plugin = opencode.read_text(encoding="utf-8")
 
     codex_doc = json.loads(codex.read_text())
@@ -262,15 +267,129 @@ def test_opencode_setup_leaves_an_unmanaged_plugin_alone(tmp_path: Path) -> None
 
     refused = _setup(executable, project, env, check=False)
     assert refused.returncode == 1
-    assert "Refusing" in decode_toon(refused.stdout)["error"]
+    refused_doc = decode_toon(refused.stdout)
+    assert refused_doc["opencode"] == "failed"
+    assert refused_doc["claude_code"] == refused_doc["codex"] == "installed"
+    assert refused_doc["changed"] is True
+    assert refused_doc["errors"][0]["target"] == "opencode"
+    assert refused_doc["errors"][0]["error"].startswith("Refusing")
     assert plugin.read_text(encoding="utf-8") == original
-    assert not (project / ".claude").exists()
-    assert not (project / ".codex").exists()
+    assert (project / ".claude" / "settings.json").is_file()
+    assert (project / ".codex" / "hooks.json").is_file()
 
     removed = decode_toon(_setup(executable, project, env, "--uninstall").stdout)
     assert removed["opencode"] == "conflict"
-    assert removed["changed"] is False
+    assert removed["changed"] is True
     assert plugin.read_text(encoding="utf-8") == original
+
+
+def test_setup_reports_each_target_independently(tmp_path: Path) -> None:
+    project, _, env, executable = _hook_environment(tmp_path)
+    codex = project / ".codex" / "hooks.json"
+    codex.parent.mkdir()
+    broken = "{not json"
+    codex.write_text(broken, encoding="utf-8")
+
+    preview = _setup(executable, project, env, "--dry-run", check=False)
+    assert preview.returncode == 1
+    preview_doc = decode_toon(preview.stdout)
+    assert preview_doc["claude_code"] == preview_doc["opencode"] == "installed"
+    assert preview_doc["codex"] == "failed"
+    assert preview_doc["changed"] is False
+    assert preview_doc["would_change"] is True
+
+    installed = _setup(executable, project, env, check=False)
+    assert installed.returncode == 1
+    doc = decode_toon(installed.stdout)
+    assert doc["changed"] is True
+    assert doc["claude_code"] == doc["opencode"] == "installed"
+    assert doc["codex"] == "failed"
+    assert doc["errors"][0]["target"] == "codex"
+    assert doc["errors"][0]["error"].startswith("Cannot read valid hook settings")
+    assert any("Repair the JSON settings" in line for line in doc["help"])
+    assert (project / ".claude" / "settings.json").is_file()
+    assert (project / ".opencode" / "plugins" / "bark-axi.js").is_file()
+    assert codex.read_text(encoding="utf-8") == broken
+
+    inspected = _setup(executable, project, env, "--status", check=False)
+    assert inspected.returncode == 1
+    status = decode_toon(inspected.stdout)
+    assert status["claude_code"] == status["opencode"] == "installed"
+    assert status["codex"] == "failed"
+    assert status["errors"][0]["target"] == "codex"
+
+    removed = _setup(executable, project, env, "--uninstall", check=False)
+    assert removed.returncode == 1
+    uninstalled = decode_toon(removed.stdout)
+    assert uninstalled["changed"] is True
+    assert uninstalled["claude_code"] == uninstalled["opencode"] == "missing"
+    assert uninstalled["codex"] == "failed"
+    assert json.loads((project / ".claude" / "settings.json").read_text()) == {"hooks": {}}
+    assert not (project / ".opencode" / "plugins" / "bark-axi.js").exists()
+    assert codex.read_text(encoding="utf-8") == broken
+
+
+@pytest.mark.skipif(os.name != "posix", reason="symlink behavior is POSIX-specific")
+def test_setup_follows_symlinked_user_config(tmp_path: Path) -> None:
+    project, home, env, executable = _hook_environment(tmp_path)
+    dotfiles = tmp_path / "dotfiles"
+    dotfiles.mkdir()
+
+    claude_settings = dotfiles / "claude-settings.json"
+    claude_settings.write_text("{}", encoding="utf-8")
+    (home / ".claude").mkdir()
+    (home / ".claude" / "settings.json").symlink_to(claude_settings)
+    codex_dir = dotfiles / "codex"
+    codex_dir.mkdir()
+    (home / ".codex").symlink_to(codex_dir, target_is_directory=True)
+    opencode_dir = dotfiles / "opencode"
+    opencode_dir.mkdir()
+    (home / ".config").mkdir()
+    (home / ".config" / "opencode").symlink_to(opencode_dir, target_is_directory=True)
+
+    installed = decode_toon(_setup(executable, project, env, "--user").stdout)
+    assert installed["claude_code"] == installed["codex"] == installed["opencode"] == "installed"
+    assert (home / ".claude" / "settings.json").is_symlink()
+    assert (home / ".codex").is_symlink()
+    assert (home / ".config" / "opencode").is_symlink()
+    assert json.loads(claude_settings.read_text(encoding="utf-8"))["hooks"]["SessionStart"]
+    assert (codex_dir / "hooks.json").is_file()
+    assert (opencode_dir / "plugins" / "bark-axi.js").is_file()
+
+    state = decode_toon(_setup(executable, project, env, "--user", "--status").stdout)
+    assert state["claude_code"] == state["codex"] == state["opencode"] == "installed"
+
+    removed = decode_toon(_setup(executable, project, env, "--user", "--uninstall").stdout)
+    assert removed["claude_code"] == removed["codex"] == removed["opencode"] == "missing"
+    assert (home / ".claude" / "settings.json").is_symlink()
+    assert (home / ".codex").is_symlink()
+    assert (home / ".config" / "opencode").is_symlink()
+    assert not (opencode_dir / "plugins" / "bark-axi.js").exists()
+
+
+@pytest.mark.skipif(
+    os.name != "posix" or os.geteuid() == 0,
+    reason="requires POSIX directory permissions without root",
+)
+def test_setup_continues_after_a_write_failure(tmp_path: Path) -> None:
+    project, _, env, executable = _hook_environment(tmp_path)
+    claude_dir = project / ".claude"
+    claude_dir.mkdir()
+    (claude_dir / "settings.json").write_text("{}", encoding="utf-8")
+    os.chmod(claude_dir, 0o500)
+    try:
+        proc = _setup(executable, project, env, check=False)
+    finally:
+        os.chmod(claude_dir, 0o700)
+
+    assert proc.returncode == 1
+    doc = decode_toon(proc.stdout)
+    assert doc["changed"] is True
+    assert doc["claude_code"] == "failed"
+    assert doc["codex"] == doc["opencode"] == "installed"
+    assert doc["errors"][0]["target"] == "claude_code"
+    assert (project / ".codex" / "hooks.json").is_file()
+    assert (project / ".opencode" / "plugins" / "bark-axi.js").is_file()
 
 
 def test_context_missing_config_skips_network(

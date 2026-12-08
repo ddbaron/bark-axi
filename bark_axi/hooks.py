@@ -129,11 +129,6 @@ def _managed(handler: object) -> bool:
 
 
 def _read_hooks(path: Path) -> dict:
-    if path.is_symlink() or path.parent.is_symlink():
-        raise failure(
-            f"Hook config path uses a symbolic link: {config.display_path(path)}.",
-            f"Use a regular file and directory, then run {PROG} setup hooks again.",
-        )
     try:
         if path.exists() and not path.is_file():
             raise ValueError
@@ -196,8 +191,6 @@ def _plan_hooks(path: Path, desired: dict, action: str) -> tuple[dict, str, bool
 
 def _plan_plugin(path: Path, source: str, action: str) -> tuple[str | None, str, bool]:
     try:
-        if path.is_symlink():
-            raise ValueError
         current = path.read_text(encoding="utf-8")
     except FileNotFoundError:
         current = None
@@ -294,6 +287,7 @@ def run_setup(
         "codex": codex_dir / "hooks.json",
         "opencode": opencode_dir / "plugins" / _PLUGIN_FILE,
     }
+    paths = {name: Path(os.path.realpath(path)) for name, path in paths.items()}
     action = (
         "status"
         if "--status" in switches
@@ -308,31 +302,50 @@ def run_setup(
     }
 
     plugin = _opencode_plugin(environ)
-    plans = {
-        name: (
-            _plan_plugin(path, plugin, action)
-            if name == "opencode"
-            else _plan_hooks(path, desired, action)
-        )
-        for name, path in paths.items()
-    }
-    would_change = any(changed for _, _, changed in plans.values())
-    if not dry_run:
-        for name, (payload, _, changed) in plans.items():
-            if not changed:
+    results: dict[str, str] = {}
+    errors: list[dict[str, str]] = []
+    failure_help: list[str] = []
+    changed = False
+    would_change = False
+    for name, path in paths.items():
+        try:
+            payload, state, target_changed = (
+                _plan_plugin(path, plugin, action)
+                if name == "opencode"
+                else _plan_hooks(path, desired, action)
+            )
+        except CliError as error:
+            results[name] = "failed"
+            errors.append({"target": name, "error": error.message})
+            failure_help.append(error.help_line)
+            continue
+        would_change = would_change or target_changed
+        if target_changed and not dry_run:
+            try:
+                if name == "opencode":
+                    _write_plugin(path, payload)
+                else:
+                    _write_hooks(path, payload)
+            except CliError as error:
+                results[name] = "failed"
+                errors.append({"target": name, "error": error.message})
+                failure_help.append(error.help_line)
                 continue
-            if name == "opencode":
-                _write_plugin(paths[name], payload)
-            else:
-                _write_hooks(paths[name], payload)
+            changed = True
+        if action == "install":
+            results[name] = "installed" if target_changed else "unchanged"
+        else:
+            results[name] = state
     result: dict[str, object] = {
         "scope": scope.removeprefix("--"),
-        "changed": would_change and not dry_run,
-        **{name: state for name, (_, state, _) in plans.items()},
+        "changed": changed,
+        **results,
     }
+    if errors:
+        result["errors"] = errors
     if dry_run:
         result["would_change"] = would_change
-    result["help"] = (
+    next_steps = (
         [
             f"{PROG} setup hooks {scope} --status -- inspect installed integrations",
             f"{PROG} context -- check Bark readiness without sending a push",
@@ -342,4 +355,5 @@ def run_setup(
             f"{PROG} setup hooks {scope} -- install or repair the session-start integrations",
         ]
     )
-    return result, ExitCode.OK
+    result["help"] = [*dict.fromkeys(failure_help), *next_steps]
+    return result, ExitCode.FAILURE if errors else ExitCode.OK

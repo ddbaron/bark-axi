@@ -42,11 +42,10 @@ class BarkTimeout(CliError):
     """A transport operation exceeded its deadline."""
 
 
-def _timeout_error(endpoint: ServerEndpoint) -> BarkTimeout:
-    seconds = int(OPERATION_TIMEOUT_SECONDS)
+def _timeout_error(endpoint: ServerEndpoint, seconds: float) -> BarkTimeout:
     return BarkTimeout(
         ExitCode.FAILURE,
-        f"Bark server {endpoint.display_url} did not respond within {seconds} seconds (timeout).",
+        f"Bark server {endpoint.display_url} did not respond within {seconds:g} seconds (timeout).",
         f"Check network connectivity and run {PROG} doctor.",
     )
 
@@ -250,7 +249,7 @@ def _request_json(
     except CliError:
         raise
     except TimeoutError:
-        raise _timeout_error(endpoint) from None
+        raise _timeout_error(endpoint, timeout_seconds) from None
     except ssl.SSLError:
         raise _tls_error(endpoint) from None
     except (http.client.RemoteDisconnected, OSError):
