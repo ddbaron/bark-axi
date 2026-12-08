@@ -7,7 +7,7 @@ import sys
 import warnings
 from collections.abc import Sequence
 
-from . import commands, config, output
+from . import commands, config, hooks, output
 from ._version import VERSION
 from .contracts import (
     CONFIG_PATH_ENV,
@@ -25,7 +25,7 @@ from .contracts import (
 
 _VERSION_FLAGS = ("--version", "-v", "-V")
 _ROOT_FLAGS = ("--help", "--version", "-v", "-V")
-_COMMANDS = ("send", "config", "doctor", "test")
+_COMMANDS = ("send", "config", "doctor", "test", "setup", "context")
 
 _VALUE_FLAGS: dict[str, tuple[str, ...]] = {
     "send": (
@@ -42,6 +42,8 @@ _VALUE_FLAGS: dict[str, tuple[str, ...]] = {
     ),
     "config": ("--server",),
     "doctor": (),
+    "setup": (),
+    "context": (),
     "test": ("--level", "--group", "--sound"),
 }
 
@@ -50,6 +52,8 @@ _SWITCH_FLAGS: dict[str, frozenset[str]] = {
     "config": frozenset({"--device-key-stdin", "--encryption-key-stdin", "--clear-encryption"}),
     "doctor": frozenset({"--offline", "--full"}),
     "test": frozenset(),
+    "setup": frozenset({"--project", "--user", "--dry-run", "--status", "--uninstall"}),
+    "context": frozenset(),
 }
 
 _MAX_POSITIONALS: dict[str, int] = {
@@ -57,6 +61,8 @@ _MAX_POSITIONALS: dict[str, int] = {
     "config": 0,
     "doctor": 0,
     "test": 0,
+    "setup": 1,
+    "context": 0,
 }
 
 _USAGE: dict[str, str] = {
@@ -71,6 +77,8 @@ _USAGE: dict[str, str] = {
     ),
     "doctor": f"{PROG} doctor [--offline] [--full]",
     "test": f"{PROG} test [--level LEVEL] [--group NAME] [--sound NAME]",
+    "setup": f"{PROG} setup hooks [--project | --user] [--status | --uninstall] [--dry-run]",
+    "context": f"{PROG} context",
 }
 
 _FLAG_SUMMARY: dict[str, tuple[str, ...]] = {
@@ -98,6 +106,8 @@ _FLAG_SUMMARY: dict[str, tuple[str, ...]] = {
     ),
     "doctor": ("--offline", "--full", "--help"),
     "test": ("--level", "--group", "--sound", "--help"),
+    "setup": tuple(sorted(_SWITCH_FLAGS["setup"])) + ("--help",),
+    "context": ("--help",),
 }
 
 
@@ -238,6 +248,8 @@ def _root_help_document() -> dict[str, object]:
             ),
             "doctor -- check configuration and Bark server reachability without sending a push",
             "test -- send an explicit test notification",
+            "setup hooks -- opt in to session-start Bark readiness",
+            "context -- check Bark readiness with a short ping",
         ],
         "discovery": [
             f"{PROG} -- show local configuration summary and next steps",
@@ -327,6 +339,8 @@ def _command_help_document(name: str) -> dict[str, object]:
                 f"{PROG} doctor --full",
             ],
         }
+    if name in ("setup", "context"):
+        return _hook_help_document(name)
     return {
         "command": "test -- send an explicit test push notification",
         "usage": _USAGE["test"],
@@ -339,6 +353,33 @@ def _command_help_document(name: str) -> dict[str, object]:
         "examples": [
             f"{PROG} test",
             f"{PROG} test --level passive --group diagnostics",
+        ],
+    }
+
+
+def _hook_help_document(name: str) -> dict[str, object]:
+    if name == "context":
+        return {
+            "command": "context -- show local readiness and a bounded GET /ping result",
+            "usage": _USAGE[name],
+            "flags": ["--help: show this help"],
+            "examples": [f"{PROG} context", f"{PROG} context > bark-readiness.toon"],
+        }
+    return {
+        "command": "setup hooks -- opt in to SessionStart for Claude Code and Codex",
+        "usage": _USAGE[name],
+        "flags": [
+            "--project: use the current directory (default)",
+            "--user: use user-level settings",
+            "--status: inspect only",
+            "--uninstall: remove the Bark entries",
+            "--dry-run: show planned changes without writing",
+            "--help: show this help",
+        ],
+        "examples": [
+            f"{PROG} setup hooks",
+            f"{PROG} setup hooks --user --status",
+            f"{PROG} setup hooks --uninstall --dry-run",
         ],
     }
 
@@ -389,8 +430,13 @@ def _execute(args: Sequence[str], secrets: tuple[str, ...]) -> ExitCode:
         doc, code = commands.run_config(parsed, os.environ)
     elif first == "doctor":
         doc, code = commands.run_doctor(parsed, os.environ)
-    else:
+    elif first == "test":
         doc, code = commands.run_test(parsed, os.environ)
+    elif first == "setup":
+        doc, code = hooks.run_setup(parsed, os.environ)
+    else:
+        output.write_document(hooks.context_document(os.environ), secrets=secrets)
+        return ExitCode.OK
 
     # Re-collect secrets in case `config` just stored a new secret via stdin.
     post_secrets = config.collect_secrets(os.environ)

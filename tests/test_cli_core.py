@@ -81,7 +81,7 @@ def test_root_help_and_subcommand_help(
     assert "usage" in root_doc
     assert isinstance(root_doc["commands"], list)
 
-    for cmd in ("send", "config", "doctor", "test"):
+    for cmd in ("send", "config", "doctor", "test", "setup", "context"):
         proc = run_cli(cmd, "--help")
         assert proc.returncode == 0
         doc = decode_toon(proc.stdout)

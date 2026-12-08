@@ -4,7 +4,7 @@ Agent-ergonomic (AXI) CLI for sending iPhone push notifications through [Bark](h
 
 `bark-axi` is a Python 3.11+ command-line tool designed for autonomous agents, scripts, and operators. It keeps your Bark device key and optional AES encryption key in a `0600` user config file (or environment variables) so agents never see or repeat credentials, emits compact [TOON](https://toonformat.dev/) output on stdout, and translates errors into structured, actionable responses.
 
-Agents load the bundled skill at `.agents/skills/bark-axi/SKILL.md` when a task calls for a push. Bare `bark-axi` shows local readiness and next steps without a network request. Bark uses personal configuration shared across workspaces, so its discovery runs on demand.
+Agents load the bundled skill at `.agents/skills/bark-axi/SKILL.md` when a task calls for a push. Bare `bark-axi` shows local readiness and next steps without a network request. For session-start readiness, opt in to the Claude Code and Codex integration.
 
 ## Install
 
@@ -25,6 +25,21 @@ Install the agent skill (optional):
 ```sh
 npx skills add ddbaron/bark-axi --skill bark-axi
 ```
+
+## Session-start readiness
+
+Run from your project root to opt in for the current project. Add `--user` to use user-level settings.
+
+```sh
+bark-axi setup hooks --dry-run
+bark-axi setup hooks
+bark-axi setup hooks --status
+bark-axi setup hooks --uninstall
+```
+
+The installer updates only the Bark hook in Claude Code's `.claude/settings.json` and Codex's `.codex/hooks.json`. Run the install command again to repair a moved executable. An unchanged install reports `changed: false`. In Codex, review and trust the new or repaired definition through `/hooks`. Current Codex enables hooks by default. If you disabled hooks, enable `[features].hooks` in Codex first.
+
+`bark-axi context` is the command run at session start. It emits one compact TOON block with configuration status, server origin, and readiness. With a device key configured, it checks `GET /ping` with a two-second budget and exits successfully even if Bark is unavailable. The probe sends no push and records no activity.
 
 ## Setup
 

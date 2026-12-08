@@ -9,6 +9,8 @@ Use `bark-axi` from the shell when a task calls for an iPhone push notification 
 
 ## Readiness
 
+If the session includes a `bark-axi context` block, read its `ready` field before sending. When needed, run `bark-axi context` for a fresh two-second reachability check. The optional `bark-axi setup hooks` command enables this context in Claude Code and Codex. Set up hooks only on explicit request.
+
 ```sh
 bark-axi --version
 bark-axi doctor

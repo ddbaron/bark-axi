@@ -19,6 +19,7 @@ from .contracts import (
     OPERATION_TIMEOUT_SECONDS,
     PROG,
     CliError,
+    ExitCode,
     ServerEndpoint,
     failure,
 )
@@ -37,9 +38,14 @@ class BarkResponse:
     timestamp: int | None
 
 
-def _timeout_error(endpoint: ServerEndpoint) -> CliError:
+class BarkTimeout(CliError):
+    """A transport operation exceeded its deadline."""
+
+
+def _timeout_error(endpoint: ServerEndpoint) -> BarkTimeout:
     seconds = int(OPERATION_TIMEOUT_SECONDS)
-    return failure(
+    return BarkTimeout(
+        ExitCode.FAILURE,
         f"Bark server {endpoint.display_url} did not respond within {seconds} seconds (timeout).",
         f"Check network connectivity and run {PROG} doctor.",
     )
