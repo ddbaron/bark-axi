@@ -4,7 +4,7 @@ Agent-ergonomic (AXI) CLI for sending iPhone push notifications through [Bark](h
 
 `bark-axi` is a Python 3.11+ command-line tool designed for autonomous agents, scripts, and operators. It keeps your Bark device key and optional AES encryption key in a `0600` user config file (or environment variables) so agents never see or repeat credentials, emits compact [TOON](https://toonformat.dev/) output on stdout, and translates errors into structured, actionable responses.
 
-Agents load the bundled skill at `.agents/skills/bark-axi/SKILL.md` when a task calls for a push. Bare `bark-axi` shows local readiness and next steps without a network request. For session-start readiness, opt in to the Claude Code and Codex integration.
+Agents load the bundled skill at `.agents/skills/bark-axi/SKILL.md` when a task calls for a push. Bare `bark-axi` shows local readiness and next steps without a network request. For session-start readiness, opt in to the Claude Code, Codex, or OpenCode integration.
 
 ## Install
 
@@ -37,7 +37,7 @@ bark-axi setup hooks --status
 bark-axi setup hooks --uninstall
 ```
 
-The installer updates only the Bark hook in Claude Code's `.claude/settings.json` and Codex's `.codex/hooks.json`. Run the install command again to repair a moved executable. An unchanged install reports `changed: false`. In Codex, review and trust the new or repaired definition through `/hooks`. Current Codex enables hooks by default. If you disabled hooks, enable `[features].hooks` in Codex first.
+The installer adds only the Bark integration: a `SessionStart` hook in Claude Code's `.claude/settings.json`, a `SessionStart` hook in Codex's `.codex/hooks.json`, and a managed plugin at OpenCode's `.opencode/plugins/bark-axi.js`. With `--user`, the same files live under `~/.claude`, `~/.codex`, and `~/.config/opencode`. Run the install command again to repair a moved executable or a stale plugin. An unchanged install reports `changed: false`. An unmanaged file at the OpenCode plugin path is reported as `conflict` by `--status`, refused by install, and left untouched by `--uninstall`. In Codex, review and trust the new or repaired definition through `/hooks`. Current Codex enables hooks by default. If you disabled hooks, enable `[features].hooks` in Codex first. Restart OpenCode after an install or repair so it loads the plugin.
 
 `bark-axi context` is the command run at session start. It emits one compact TOON block with configuration status, server origin, and readiness. With a device key configured, it checks `GET /ping` with a two-second budget and exits successfully even if Bark is unavailable. The probe sends no push and records no activity.
 

@@ -1,4 +1,4 @@
-"""Opt-in session-start hooks and a bounded, read-only readiness probe."""
+"""Opt-in session-start integrations and a bounded, read-only readiness probe."""
 
 from __future__ import annotations
 
@@ -17,8 +17,49 @@ from . import config, transport
 from .contracts import PROG, CliError, ExitCode, ParsedCommand, ServerEndpoint, failure, usage_error
 
 _MARKER = "# bark-axi:session-start"
+_PLUGIN_FILE = "bark-axi.js"
+_PLUGIN_MARKER = "// bark-axi:managed-plugin"
 _MATCHER = "startup|resume"
 _PING_TIMEOUT = 2.0
+_OPENCODE_PLUGIN = """\
+// bark-axi:managed-plugin
+// Managed by `bark-axi setup hooks`. Run setup again instead of editing this file.
+//
+// An OpenCode V2 plugin, written against the plugin API at
+// https://opencode.ai/docs/build/plugins/server. It imports nothing from
+// @opencode/plugin, so OpenCode loads it without an install.
+//
+// Once per session it runs `bark-axi context` and adds that compact readiness
+// report to the session's system instructions. A failed or timed-out run adds
+// nothing.
+import { execFile } from "node:child_process"
+
+const command = __BARK_AXI_COMMAND__
+
+function readiness(cwd) {
+  return new Promise((resolve) => {
+    execFile(command, ["context"], { cwd, encoding: "utf8", timeout: 5000 }, (error, stdout) => {
+      resolve(error ? "" : String(stdout).trim())
+    })
+  })
+}
+
+export default {
+  id: "bark-axi",
+  async setup(ctx) {
+    const sessions = new Map()
+    await ctx.session.hook("context", async (event) => {
+      if (!sessions.has(event.sessionID)) {
+        sessions.set(event.sessionID, readiness(ctx.location.directory))
+      }
+      const text = await sessions.get(event.sessionID)
+      if (text) {
+        event.system.push({ type: "text", text })
+      }
+    })
+  },
+}
+"""
 
 
 def _probe(endpoint: ServerEndpoint, result: SimpleQueue[str]) -> None:
@@ -62,13 +103,21 @@ def context_document(environ: Mapping[str, str]) -> dict[str, object]:
     return doc
 
 
-def _hook_command(environ: Mapping[str, str]) -> str:
+def _portable_command(environ: Mapping[str, str]) -> str:
     executable = Path(sys.argv[0]).absolute()
     candidate = shutil.which(PROG, path=environ.get("PATH", os.defpath))
-    command = (
+    return (
         PROG if candidate and Path(candidate).resolve() == executable.resolve() else str(executable)
     )
-    return f"{shlex.quote(command)} context 2>/dev/null || true {_MARKER}"
+
+
+def _hook_command(environ: Mapping[str, str]) -> str:
+    return f"{shlex.quote(_portable_command(environ))} context 2>/dev/null || true {_MARKER}"
+
+
+def _opencode_plugin(environ: Mapping[str, str]) -> str:
+    command = json.dumps(_portable_command(environ))
+    return _OPENCODE_PLUGIN.replace("__BARK_AXI_COMMAND__", command, 1)
 
 
 def _managed(handler: object) -> bool:
@@ -96,7 +145,7 @@ def _read_hooks(path: Path) -> dict:
     return doc
 
 
-def _plan(path: Path, desired: dict, action: str) -> tuple[dict, str, bool]:
+def _plan_hooks(path: Path, desired: dict, action: str) -> tuple[dict, str, bool]:
     try:
         doc = _read_hooks(path)
         hooks = doc.get("hooks", {})
@@ -145,7 +194,44 @@ def _plan(path: Path, desired: dict, action: str) -> tuple[dict, str, bool]:
     return doc, "installed" if action == "install" else "missing", changed
 
 
-def _write_hooks(path: Path, doc: dict) -> None:
+def _plan_plugin(path: Path, source: str, action: str) -> tuple[str | None, str, bool]:
+    try:
+        if path.is_symlink():
+            raise ValueError
+        current = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        current = None
+    except (OSError, UnicodeError, ValueError):
+        raise failure(
+            f"Cannot read a valid OpenCode plugin at {config.display_path(path)}.",
+            f"Repair or remove the file and rerun {PROG} setup hooks.",
+        ) from None
+
+    owned = current is not None and current.splitlines()[:1] == [_PLUGIN_MARKER]
+    if current is None:
+        state = "missing"
+    elif not owned:
+        state = "conflict"
+    elif current == source:
+        state = "installed"
+    else:
+        state = "stale"
+
+    if action == "status":
+        return None, state, False
+    if action == "install":
+        if state == "conflict":
+            raise failure(
+                f"Refusing to overwrite the unmanaged file at {config.display_path(path)}.",
+                f"Move or remove the file and rerun {PROG} setup hooks.",
+            )
+        return source, "installed", state in ("missing", "stale")
+    if state == "conflict":
+        return None, "conflict", False
+    return None, "missing", state in ("installed", "stale")
+
+
+def _write_text(path: Path, text: str) -> None:
     temp_path = None
     try:
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -153,17 +239,33 @@ def _write_hooks(path: Path, doc: dict) -> None:
             mode="w", encoding="utf-8", dir=path.parent, prefix=".bark-axi-", delete=False
         ) as temp_file:
             temp_path = Path(temp_file.name)
-            json.dump(doc, temp_file, indent=2, ensure_ascii=True)
-            temp_file.write("\n")
+            temp_file.write(text)
         os.replace(temp_path, path)
     except OSError:
         raise failure(
-            f"Could not update hook settings at {config.display_path(path)}.",
+            f"Could not write {config.display_path(path)}.",
             f"Check directory permissions and rerun {PROG} setup hooks.",
         ) from None
     finally:
         if temp_path is not None:
             temp_path.unlink(missing_ok=True)
+
+
+def _write_hooks(path: Path, doc: dict) -> None:
+    _write_text(path, json.dumps(doc, indent=2, ensure_ascii=True) + "\n")
+
+
+def _write_plugin(path: Path, source: str | None) -> None:
+    if source is not None:
+        _write_text(path, source)
+        return
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        raise failure(
+            f"Could not remove the OpenCode plugin at {config.display_path(path)}.",
+            f"Check directory permissions and rerun {PROG} setup hooks.",
+        ) from None
 
 
 def run_setup(
@@ -186,9 +288,11 @@ def run_setup(
     codex_dir = Path(codex_home).expanduser() if codex_home else root / ".codex"
     claude_home = environ.get("CLAUDE_CONFIG_DIR") if user else None
     claude_dir = Path(claude_home).expanduser() if claude_home else root / ".claude"
+    opencode_dir = root / ".config" / "opencode" if user else root / ".opencode"
     paths = {
         "claude_code": claude_dir / "settings.json",
         "codex": codex_dir / "hooks.json",
+        "opencode": opencode_dir / "plugins" / _PLUGIN_FILE,
     }
     action = (
         "status"
@@ -203,12 +307,24 @@ def run_setup(
         "hooks": [{"type": "command", "command": _hook_command(environ), "timeout": 5}],
     }
 
-    plans = {name: _plan(path, desired, action) for name, path in paths.items()}
+    plugin = _opencode_plugin(environ)
+    plans = {
+        name: (
+            _plan_plugin(path, plugin, action)
+            if name == "opencode"
+            else _plan_hooks(path, desired, action)
+        )
+        for name, path in paths.items()
+    }
     would_change = any(changed for _, _, changed in plans.values())
     if not dry_run:
-        for name, (doc, _, changed) in plans.items():
-            if changed:
-                _write_hooks(paths[name], doc)
+        for name, (payload, _, changed) in plans.items():
+            if not changed:
+                continue
+            if name == "opencode":
+                _write_plugin(paths[name], payload)
+            else:
+                _write_hooks(paths[name], payload)
     result: dict[str, object] = {
         "scope": scope.removeprefix("--"),
         "changed": would_change and not dry_run,
@@ -218,12 +334,12 @@ def run_setup(
         result["would_change"] = would_change
     result["help"] = (
         [
-            f"{PROG} setup hooks {scope} --status -- inspect installed hook definitions",
+            f"{PROG} setup hooks {scope} --status -- inspect installed integrations",
             f"{PROG} context -- check Bark readiness without sending a push",
         ]
         if action == "install"
         else [
-            f"{PROG} setup hooks {scope} -- install or repair the session-start hooks",
+            f"{PROG} setup hooks {scope} -- install or repair the session-start integrations",
         ]
     )
     return result, ExitCode.OK

@@ -1,9 +1,10 @@
-"""Test opt-in hook files and execute their actual readiness command."""
+"""Test opt-in hook files and execute their actual readiness commands."""
 
 from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -15,43 +16,124 @@ import pytest
 
 from .conftest import FakeBarkServer, decode_toon
 
+_PLUGIN_RUNNER = """\
+import { pathToFileURL } from "node:url"
 
-def test_setup_hook_lifecycle_and_native_command(
-    tmp_path: Path,
-    fake_bark: FakeBarkServer,
-) -> None:
+const plugin = (await import(pathToFileURL(process.env.BARK_AXI_PLUGIN).href)).default
+const sessions = JSON.parse(process.env.BARK_AXI_PLUGIN_SESSIONS)
+const requests = Number(process.env.BARK_AXI_PLUGIN_REQUESTS)
+const runs = []
+let contextHook
+
+await plugin.setup({
+  location: { directory: process.env.BARK_AXI_PLUGIN_CWD },
+  session: {
+    hook: async (name, callback) => {
+      if (name !== "context") throw new Error(`unexpected hook: ${name}`)
+      contextHook = callback
+    },
+  },
+})
+
+for (const sessionID of sessions) {
+  for (let index = 0; index < requests; index += 1) {
+    const event = { sessionID, system: [] }
+    await contextHook(event)
+    runs.push(event.system)
+  }
+}
+
+process.stdout.write(JSON.stringify({ runs }))
+"""
+
+
+def _hook_environment(tmp_path: Path) -> tuple[Path, Path, dict[str, str], Path]:
     project = tmp_path / "project"
     project.mkdir()
     home = tmp_path / "home"
     home.mkdir()
-    executable = Path(sys.executable).with_name("bark-axi")
     env = {
         "HOME": str(home),
         "PATH": os.defpath,
         "BARK_AXI_CONFIG": str(home / "config.json"),
     }
+    return project, home, env, Path(sys.executable).with_name("bark-axi")
+
+
+def _setup(
+    executable: Path,
+    project: Path,
+    env: dict[str, str],
+    *args: str,
+    check: bool = True,
+) -> subprocess.CompletedProcess[str]:
+    proc = subprocess.run(
+        [str(executable), "setup", "hooks", *args],
+        cwd=project,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    if check:
+        assert proc.returncode == 0, proc.stdout
+    return proc
+
+
+def _plugin_runs(
+    plugin: Path,
+    tmp_path: Path,
+    env: dict[str, str],
+    sessions: list[str],
+    session_cwd: Path,
+    requests: int = 2,
+) -> list[list[dict]]:
+    """Run the generated plugin as an ES module against a stub OpenCode V2 context."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is required to execute the generated OpenCode plugin")
+    module = tmp_path / "bark-axi-plugin.mjs"
+    module.write_text(plugin.read_text(encoding="utf-8"), encoding="utf-8")
+    runner = tmp_path / "opencode-plugin-runner.mjs"
+    runner.write_text(_PLUGIN_RUNNER, encoding="utf-8")
+    proc = subprocess.run(
+        [node, str(runner)],
+        env={
+            **env,
+            "BARK_AXI_PLUGIN": str(module),
+            "BARK_AXI_PLUGIN_CWD": str(session_cwd),
+            "BARK_AXI_PLUGIN_SESSIONS": json.dumps(sessions),
+            "BARK_AXI_PLUGIN_REQUESTS": str(requests),
+        },
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert proc.returncode == 0, proc.stderr
+    runs = json.loads(proc.stdout)["runs"]
+    assert isinstance(runs, list)
+    return runs
+
+
+def test_setup_hook_lifecycle_and_native_command(
+    tmp_path: Path,
+    fake_bark: FakeBarkServer,
+) -> None:
+    project, home, env, executable = _hook_environment(tmp_path)
 
     def setup(*args: str) -> dict:
-        proc = subprocess.run(
-            [str(executable), "setup", "hooks", *args],
-            cwd=project,
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=10,
-        )
-        assert proc.returncode == 0, proc.stdout
-        return decode_toon(proc.stdout)
+        return decode_toon(_setup(executable, project, env, *args).stdout)
 
     preview = setup("--dry-run")
     assert preview["would_change"] is True
     assert preview["changed"] is False
     assert list(project.iterdir()) == []
     missing = setup("--status")
-    assert missing["claude_code"] == missing["codex"] == "missing"
+    assert missing["claude_code"] == missing["codex"] == missing["opencode"] == "missing"
 
     claude = project / ".claude" / "settings.json"
     codex = project / ".codex" / "hooks.json"
+    opencode = project / ".opencode" / "plugins" / "bark-axi.js"
     unrelated = {
         "hooks": {
             "SessionStart": [
@@ -67,8 +149,9 @@ def test_setup_hook_lifecycle_and_native_command(
     claude.write_text(json.dumps(unrelated), encoding="utf-8")
     assert setup()["changed"] is True
     state = setup("--status")
-    assert state["claude_code"] == state["codex"] == "installed"
+    assert state["claude_code"] == state["codex"] == state["opencode"] == "installed"
     assert setup()["changed"] is False
+    plugin = opencode.read_text(encoding="utf-8")
 
     codex_doc = json.loads(codex.read_text())
     session = codex_doc["hooks"]["SessionStart"]
@@ -97,13 +180,97 @@ def test_setup_hook_lifecycle_and_native_command(
     repaired = json.loads(codex.read_text())["hooks"]["SessionStart"]
     assert len(repaired) == 1 and repaired[0]["hooks"][0]["command"] == command
 
+    opencode.write_text(plugin + "\n// local edit\n", encoding="utf-8")
+    assert setup("--status")["opencode"] == "stale"
+    assert setup()["changed"] is True
+    assert opencode.read_text(encoding="utf-8") == plugin
+
     assert setup("--user")["changed"] is True
     assert (home / ".claude" / "settings.json").is_file()
     assert (home / ".codex" / "hooks.json").is_file()
+    assert (home / ".config" / "opencode" / "plugins" / "bark-axi.js").is_file()
     assert setup("--uninstall")["changed"] is True
     assert json.loads(claude.read_text()) == unrelated
+    assert not opencode.exists()
     assert setup("--uninstall")["changed"] is False
-    assert setup("--user", "--status")["codex"] == "installed"
+    user_state = setup("--user", "--status")
+    assert user_state["codex"] == user_state["opencode"] == "installed"
+
+
+def test_opencode_plugin_injects_compact_readiness(
+    tmp_path: Path,
+    fake_bark: FakeBarkServer,
+) -> None:
+    project, _, env, executable = _hook_environment(tmp_path)
+    _setup(executable, project, env)
+    plugin = project / ".opencode" / "plugins" / "bark-axi.js"
+    marker = uuid4().hex
+    hook_env = {**env, "BARK_AXI_DEVICE_KEY": marker, "BARK_AXI_SERVER": fake_bark.url}
+    expected = decode_toon(
+        subprocess.run(
+            [str(executable), "context"],
+            cwd=project,
+            env=hook_env,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        ).stdout
+    )
+    assert expected["ready"] is True
+    fake_bark.state.requests.clear()
+
+    runs = _plugin_runs(plugin, tmp_path, hook_env, ["first", "second"], project)
+
+    assert len(runs) == 4
+    for system in runs:
+        assert len(system) == 1
+        assert system[0]["type"] == "text"
+        assert decode_toon(system[0]["text"]) == expected
+        assert marker not in system[0]["text"]
+    assert [(req.method, req.path) for req in fake_bark.state.requests] == [
+        ("GET", "/ping"),
+        ("GET", "/ping"),
+    ]
+
+
+def test_opencode_plugin_stays_silent_when_the_probe_cannot_run(
+    tmp_path: Path,
+    fake_bark: FakeBarkServer,
+) -> None:
+    project, _, env, executable = _hook_environment(tmp_path)
+    _setup(executable, project, env)
+    plugin = project / ".opencode" / "plugins" / "bark-axi.js"
+    hook_env = {**env, "BARK_AXI_DEVICE_KEY": uuid4().hex, "BARK_AXI_SERVER": fake_bark.url}
+
+    runs = _plugin_runs(plugin, tmp_path, hook_env, ["broken"], tmp_path / "missing")
+
+    assert len(runs) == 2
+    assert all(system == [] for system in runs)
+    assert not fake_bark.state.requests
+
+
+def test_opencode_setup_leaves_an_unmanaged_plugin_alone(tmp_path: Path) -> None:
+    project, _, env, executable = _hook_environment(tmp_path)
+    plugin = project / ".opencode" / "plugins" / "bark-axi.js"
+    plugin.parent.mkdir(parents=True)
+    original = "export default {}\n"
+    plugin.write_text(original, encoding="utf-8")
+
+    assert decode_toon(_setup(executable, project, env, "--status").stdout)["opencode"] == (
+        "conflict"
+    )
+
+    refused = _setup(executable, project, env, check=False)
+    assert refused.returncode == 1
+    assert "Refusing" in decode_toon(refused.stdout)["error"]
+    assert plugin.read_text(encoding="utf-8") == original
+    assert not (project / ".claude").exists()
+    assert not (project / ".codex").exists()
+
+    removed = decode_toon(_setup(executable, project, env, "--uninstall").stdout)
+    assert removed["opencode"] == "conflict"
+    assert removed["changed"] is False
+    assert plugin.read_text(encoding="utf-8") == original
 
 
 def test_context_missing_config_skips_network(

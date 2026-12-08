@@ -366,7 +366,7 @@ def _hook_help_document(name: str) -> dict[str, object]:
             "examples": [f"{PROG} context", f"{PROG} context > bark-readiness.toon"],
         }
     return {
-        "command": "setup hooks -- opt in to SessionStart for Claude Code and Codex",
+        "command": "setup hooks -- opt in to SessionStart for Claude Code, Codex, and OpenCode",
         "usage": _USAGE[name],
         "flags": [
             "--project: use the current directory (default)",
