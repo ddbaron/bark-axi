@@ -48,7 +48,7 @@ _VALUE_FLAGS: dict[str, tuple[str, ...]] = {
 _SWITCH_FLAGS: dict[str, frozenset[str]] = {
     "send": frozenset({"--call", "--auto-copy"}),
     "config": frozenset({"--device-key-stdin", "--encryption-key-stdin", "--clear-encryption"}),
-    "doctor": frozenset({"--offline"}),
+    "doctor": frozenset({"--offline", "--full"}),
     "test": frozenset(),
 }
 
@@ -69,7 +69,7 @@ _USAGE: dict[str, str] = {
         f"{PROG} config [--server URL] [--device-key-stdin] [--encryption-key-stdin] "
         f"[--clear-encryption]"
     ),
-    "doctor": f"{PROG} doctor [--offline]",
+    "doctor": f"{PROG} doctor [--offline] [--full]",
     "test": f"{PROG} test [--level LEVEL] [--group NAME] [--sound NAME]",
 }
 
@@ -96,7 +96,7 @@ _FLAG_SUMMARY: dict[str, tuple[str, ...]] = {
         "--clear-encryption",
         "--help",
     ),
-    "doctor": ("--offline", "--help"),
+    "doctor": ("--offline", "--full", "--help"),
     "test": ("--level", "--group", "--sound", "--help"),
 }
 
@@ -254,7 +254,7 @@ def _root_help_document() -> dict[str, object]:
                 "(default: ~/.config/bark-axi/config.json)"
             ),
         ],
-        "help": f"Run {PROG} <command> --help for flags, defaults, and examples.",
+        "help": [f"Run {PROG} <command> --help for flags, defaults, and examples."],
     }
 
 
@@ -267,15 +267,15 @@ def _command_help_document(name: str) -> dict[str, object]:
                 "--title TEXT: notification title",
                 "--subtitle TEXT: notification subtitle",
                 "--body TEXT: notification body (alternative to positional body)",
-                f"--level LEVEL: one of {', '.join(VALID_LEVELS)}",
+                f"--level LEVEL: one of {', '.join(VALID_LEVELS)} (default: Bark server default)",
                 "--group NAME: notification group in Notification Center and Bark history",
                 "--url URL: URL opened when tapping the notification",
                 "--sound NAME: Bark notification sound name (e.g. birdsong, alarm)",
                 "--icon URL: http(s) image URL for the notification icon (iOS 15+)",
                 "--badge N: non-negative integer app badge count",
-                "--call: ring continuously for 30 seconds",
+                "--call: ring continuously for 30 seconds (default: off)",
                 "--copy TEXT: custom text copied when tapping Copy",
-                "--auto-copy: automatically copy notification text to clipboard",
+                "--auto-copy: automatically copy notification text to clipboard (default: off)",
                 "--help: show this help",
             ],
             "examples": [
@@ -317,12 +317,14 @@ def _command_help_document(name: str) -> dict[str, object]:
             "command": "doctor -- check local config and Bark server reachability without sending",
             "usage": _USAGE["doctor"],
             "flags": [
-                "--offline: skip the GET /ping network check and verify local config only",
+                "--offline: only verify local config (default: also run GET /ping)",
+                "--full: show the complete ping message (default: preview up to 500 characters)",
                 "--help: show this help",
             ],
             "examples": [
                 f"{PROG} doctor",
                 f"{PROG} doctor --offline",
+                f"{PROG} doctor --full",
             ],
         }
     return {
@@ -392,7 +394,8 @@ def _execute(args: Sequence[str], secrets: tuple[str, ...]) -> ExitCode:
 
     # Re-collect secrets in case `config` just stored a new secret via stdin.
     post_secrets = config.collect_secrets(os.environ)
-    output.write_document(doc, secrets=post_secrets)
+    all_secrets = tuple(sorted(set(secrets + post_secrets), key=len, reverse=True))
+    output.write_document(doc, secrets=all_secrets)
     return code
 
 

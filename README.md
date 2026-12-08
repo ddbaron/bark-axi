@@ -4,7 +4,7 @@ Agent-ergonomic (AXI) CLI for sending iPhone push notifications through [Bark](h
 
 `bark-axi` is a Python 3.11+ command-line tool designed for autonomous agents, scripts, and operators. It keeps your Bark device key and optional AES encryption key in a `0600` user config file (or environment variables) so agents never see or repeat credentials, emits compact [TOON](https://toonformat.dev/) output on stdout, and translates errors into structured, actionable responses.
 
-There are no ambient session hooks or plugins required. Agents load the bundled skill at `.agents/skills/bark-axi/SKILL.md` on demand and invoke `bark-axi` from the shell.
+Agents load the bundled skill at `.agents/skills/bark-axi/SKILL.md` when a task calls for a push. Bare `bark-axi` shows local readiness and next steps without a network request. Bark uses personal configuration shared across workspaces, so its discovery runs on demand.
 
 ## Install
 
@@ -116,6 +116,9 @@ bark-axi doctor
 # Local-only check without network access
 bark-axi doctor --offline
 
+# Show a complete redacted ping message
+bark-axi doctor --full
+
 # Explicit test send
 bark-axi test
 ```
@@ -133,6 +136,8 @@ If you send sensitive operational details, either:
 
 - **stdout**: compact TOON document (or bare version string for `--version`, `-v`, `-V`)
 - **stderr**: empty on normal operation
+- **Next steps**: responses with follow-up commands include a `help` array, including errors.
+- **Diagnostics**: `doctor` reports `problem_count`, including zero. Ping messages over the 500-character preview include `ping_message_original_chars` and a `doctor --full` hint. Server addresses display the origin.
 - **Exit codes**: `0` success, `1` configuration/network/server failure, `2` usage error
 
 ## Development

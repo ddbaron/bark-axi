@@ -123,7 +123,7 @@ def test_env_vars_override_config_file(
     assert "env-secret-key" not in proc.stdout
     assert "0123456789abcdef0123456789abcdef" not in proc.stdout
     doc = decode_toon(proc.stdout)
-    assert doc["server"] == "https://env.example.com/bark"
+    assert doc["server"] == "https://env.example.com"
     assert doc["server_source"] == "env"
     assert doc["device_key"] == "configured (env)"
     assert "aes-256-cbc" in str(doc["encryption"])

@@ -40,29 +40,29 @@ class BarkResponse:
 def _timeout_error(endpoint: ServerEndpoint) -> CliError:
     seconds = int(OPERATION_TIMEOUT_SECONDS)
     return failure(
-        f"Bark server {endpoint.url} did not respond within {seconds} seconds (timeout).",
+        f"Bark server {endpoint.display_url} did not respond within {seconds} seconds (timeout).",
         f"Check network connectivity and run {PROG} doctor.",
     )
 
 
 def _connection_error(endpoint: ServerEndpoint) -> CliError:
     return failure(
-        f"Could not connect to Bark server {endpoint.url}.",
+        f"Could not connect to Bark server {endpoint.display_url}.",
         f"Check the server URL and network, then run {PROG} doctor.",
     )
 
 
 def _tls_error(endpoint: ServerEndpoint) -> CliError:
     return failure(
-        f"TLS handshake failed when connecting to Bark server {endpoint.url}.",
+        f"TLS handshake failed when connecting to Bark server {endpoint.display_url}.",
         "Verify the server's HTTPS certificate and URL, then retry.",
     )
 
 
 def _unusable_response_error(endpoint: ServerEndpoint) -> CliError:
     return failure(
-        f"Bark server {endpoint.url} returned a malformed or unexpected response.",
-        f"Verify that {endpoint.url} is a Bark server and run {PROG} doctor.",
+        f"Bark server {endpoint.display_url} returned a malformed or unexpected response.",
+        f"Verify that {endpoint.display_url} is a Bark server and run {PROG} doctor.",
     )
 
 
@@ -77,11 +77,11 @@ def _translate_http_error(
     if 300 <= status <= 399:
         if from_body:
             return failure(
-                f"Bark server {endpoint.url} returned {label}.",
+                f"Bark server {endpoint.display_url} returned {label}.",
                 f"Run {PROG} doctor to verify server health.",
             )
         return failure(
-            f"Bark server {endpoint.url} answered with HTTP {status} redirect, "
+            f"Bark server {endpoint.display_url} answered with HTTP {status} redirect, "
             f"which {PROG} refuses to follow.",
             f"Configure the final Bark server URL with {PROG} config --server <url>.",
         )
@@ -105,7 +105,7 @@ def _translate_http_error(
         )
     if status == 404:
         return failure(
-            f"Bark endpoint not found on {endpoint.url} ({label}).",
+            f"Bark endpoint not found on {endpoint.display_url} ({label}).",
             f"Verify the server URL with {PROG} config --server <url> and run {PROG} doctor.",
         )
     if status in (408, 504):
@@ -134,7 +134,7 @@ def _translate_http_error(
             f"Check server health with {PROG} doctor and retry.",
         )
     return failure(
-        f"Unexpected {label} from Bark server {endpoint.url}.",
+        f"Unexpected {label} from Bark server {endpoint.display_url}.",
         f"Run {PROG} doctor to verify server health.",
     )
 

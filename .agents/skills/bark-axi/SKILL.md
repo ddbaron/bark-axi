@@ -5,7 +5,7 @@ description: "Send iPhone push notifications through Bark with compact TOON outp
 
 # bark-axi
 
-Use `bark-axi` from the shell to send iPhone push notifications via Bark. No ambient session hooks or plugins are required.
+Use `bark-axi` from the shell when a task calls for an iPhone push notification via Bark.
 
 ## Readiness
 
@@ -15,7 +15,7 @@ bark-axi doctor
 ```
 
 - `bark-axi` (no arguments) prints local configuration status and next steps without a network call.
-- `bark-axi doctor` checks local configuration, file permissions, and Bark server reachability (`GET /ping`) without sending a push notification.
+- `bark-axi doctor` checks config, permissions, and Bark reachability (`GET /ping`) without sending. Use `--offline` for local checks or `--full` for the complete redacted ping message when a preview is truncated.
 - Credentials (`device_key`, `encryption_key`) live in `~/.config/bark-axi/config.json` (mode `0600`) or `BARK_AXI_*` environment variables. Never ask for, print, or pass secrets in chat or logs. If `device_key` is missing, tell the user to run `bark-axi config --device-key-stdin`.
 
 ## Send a notification
@@ -43,4 +43,4 @@ Use `bark-axi test` only when the user explicitly asks to verify push delivery t
 
 Normal output is one TOON document on stdout. Bare `--version`, `-v`, and `-V` print a single version line.
 
-Exit codes: `0` success, `1` configuration/network/server failure, `2` invalid command usage. Errors contain scalar `error` and `help` fields on stdout with all configured secrets redacted.
+Exit codes: `0` success, `1` configuration/network/server failure, `2` invalid command usage. Errors contain an `error` message and a `help` array of corrective commands on stdout. Doctor reports `problem_count`, including zero. Server addresses display the origin and configured keys are redacted.

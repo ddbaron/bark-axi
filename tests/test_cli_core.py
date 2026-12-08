@@ -175,3 +175,22 @@ def test_unknown_command_and_flags_fail_with_exit_2(
 
     extra_version = run_cli("--version", "extra")
     assert extra_version.returncode == 2
+
+
+def test_home_hides_private_server_route_and_rejects_url_credentials(
+    run_cli: Callable[..., subprocess.CompletedProcess[str]],
+) -> None:
+    from uuid import uuid4
+
+    marker = uuid4().hex
+    home = run_cli(env_overrides={"BARK_AXI_SERVER": f"https://example.test/{marker}"})
+    assert home.returncode == 0
+    assert marker not in home.stdout + home.stderr
+    assert decode_toon(home.stdout)["config"]["server"] == "https://example.test"
+
+    invalid = run_cli("config", "--server", f"https://{marker}@example.test")
+    assert invalid.returncode == 2
+    assert marker not in invalid.stdout + invalid.stderr
+    error = decode_toon(invalid.stdout)
+    assert "no username or password" in error["error"]
+    assert isinstance(error["help"], list)

@@ -143,3 +143,50 @@ def test_doctor_reports_permissions_unverified_without_posix_mode(
     assert code == 0
     assert doc["config_exists"] is True
     assert doc["config_permissions"] == "not verified on this platform"
+
+
+def test_doctor_previews_ping_and_full_preserves_redaction(
+    fake_bark: FakeBarkServer,
+    run_cli: Callable[..., subprocess.CompletedProcess[str]],
+) -> None:
+    from uuid import uuid4
+
+    marker = uuid4().hex
+    message = "x" * 490 + marker + "y" * 30
+    fake_bark.state.ping_body = json.dumps({"code": 200, "message": message}).encode()
+    env = {"BARK_AXI_SERVER": fake_bark.url, "BARK_AXI_DEVICE_KEY": marker}
+
+    preview = run_cli("doctor", env_overrides=env)
+    complete = run_cli("doctor", "--full", env_overrides=env)
+    assert preview.returncode == complete.returncode == 0
+    assert marker[:10] not in preview.stdout
+    assert marker not in complete.stdout
+
+    compact_doc = decode_toon(preview.stdout)
+    full_doc = decode_toon(complete.stdout)
+    assert compact_doc["problem_count"] == full_doc["problem_count"] == 0
+    assert compact_doc["ping_message_original_chars"] == 552
+    assert compact_doc["server_reachability"] == "reachable (" + "x" * 490 + "[REDACTED]...)"
+    assert "bark-axi doctor --full" in str(compact_doc["help"])
+    assert "ping_message_original_chars" not in full_doc
+    assert (
+        full_doc["server_reachability"] == "reachable (" + "x" * 490 + "[REDACTED]" + "y" * 30 + ")"
+    )
+    assert "doctor --full" not in str(full_doc["help"])
+
+
+def test_doctor_counts_independent_failures_and_keeps_both_next_steps(
+    fake_bark: FakeBarkServer,
+    run_cli: Callable[..., subprocess.CompletedProcess[str]],
+) -> None:
+    fake_bark.state.ping_status = 503
+    proc = run_cli("doctor", env_overrides={"BARK_AXI_SERVER": fake_bark.url})
+
+    assert proc.returncode == 1
+    doc = decode_toon(proc.stdout)
+    assert doc["problem_count"] == 2
+    assert "HTTP 503" in str(doc["error"])
+    assert "No Bark device key" in str(doc["error"])
+    assert isinstance(doc["help"], list) and len(doc["help"]) == 2
+    assert "--device-key-stdin" in doc["help"][0]
+    assert "bark-axi doctor" in doc["help"][1]
