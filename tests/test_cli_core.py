@@ -10,7 +10,7 @@ from pathlib import Path
 
 from bark_axi._version import VERSION
 
-from .conftest import decode_toon
+from .conftest import FakeBarkServer, decode_toon
 
 
 def test_version_flags_print_bare_version(
@@ -194,3 +194,29 @@ def test_home_hides_private_server_route_and_rejects_url_credentials(
     error = decode_toon(invalid.stdout)
     assert "no username or password" in error["error"]
     assert isinstance(error["help"], list)
+
+
+def test_reverse_proxy_base_path_typo_is_visible_in_diagnostics(
+    run_cli: Callable[..., subprocess.CompletedProcess[str]],
+) -> None:
+    proxied = FakeBarkServer(base_path="/bark")
+    try:
+        typo = proxied.url.removesuffix("/bark") + "/brk"
+        config = decode_toon(run_cli("config", env_overrides={"BARK_AXI_SERVER": typo}).stdout)
+        assert config["server"] == typo
+
+        env = {"BARK_AXI_SERVER": typo, "BARK_AXI_DEVICE_KEY": "proxy-key"}
+        doctor = run_cli("doctor", env_overrides=env)
+        assert doctor.returncode == 1
+        doctor_doc = decode_toon(doctor.stdout)
+        assert doctor_doc["server"] == typo
+        assert typo in str(doctor_doc["error"])
+        assert "/brk/ping" in str(doctor_doc["error"])
+
+        send = run_cli("send", "hello", env_overrides=env)
+        assert send.returncode == 1
+        send_doc = decode_toon(send.stdout)
+        assert typo in str(send_doc["error"])
+        assert "/brk/push" in str(send_doc["error"])
+    finally:
+        proxied.close()

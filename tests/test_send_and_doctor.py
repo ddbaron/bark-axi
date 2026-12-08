@@ -456,6 +456,19 @@ def test_reverse_proxy_base_path_supported(
         assert proc.returncode == 0
         assert len(proxied.state.requests) == 1
         assert proxied.state.requests[0].path == "/bark/ping"
+        assert decode_toon(proc.stdout)["server"] == proxied.url
+
+        sent = run_cli(
+            "send",
+            "hello",
+            env_overrides={
+                "BARK_AXI_SERVER": proxied.url,
+                "BARK_AXI_DEVICE_KEY": "proxy-key",
+            },
+        )
+        assert sent.returncode == 0
+        assert decode_toon(sent.stdout)["server"] == proxied.url
+        assert proxied.state.requests[1].path == "/bark/push"
     finally:
         proxied.close()
 

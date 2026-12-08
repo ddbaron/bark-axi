@@ -152,7 +152,7 @@ If you send sensitive operational details, either:
 - **stdout**: compact TOON document (or bare version string for `--version`, `-v`, `-V`)
 - **stderr**: empty on normal operation
 - **Next steps**: responses with follow-up commands include a `help` array, including errors.
-- **Diagnostics**: `doctor` reports `problem_count`, including zero. Ping messages over the 500-character preview include `ping_message_original_chars` and a `doctor --full` hint. Server addresses display the origin.
+- **Diagnostics**: `doctor` reports `problem_count`, including zero. Ping messages over the 500-character preview include `ping_message_original_chars` and a `doctor --full` hint. `config`, `doctor`, `send`, and `test` show the full configured server URL, including any base path; the bare home view and `context` show only the origin. Configured keys are redacted.
 - **Exit codes**: `0` success, `1` configuration/network/server failure, `2` usage error
 
 ## Development

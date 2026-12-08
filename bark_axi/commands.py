@@ -129,11 +129,15 @@ def _validate_badge(raw: str) -> int:
     )
 
 
-def _config_summary(cfg: ResolvedConfig) -> dict[str, object]:
+def _config_summary(
+    cfg: ResolvedConfig,
+    *,
+    origin_only: bool = False,
+) -> dict[str, object]:
     summary: dict[str, object] = {
         "config_path": config.display_path(cfg.config_path),
         "config_exists": cfg.config_exists,
-        "server": cfg.server.display_url,
+        "server": cfg.server.display_url if origin_only else cfg.server.url,
         "server_source": cfg.server.source,
         "device_key": (
             f"configured ({cfg.device_key.source})" if cfg.device_key is not None else "missing"
@@ -173,7 +177,7 @@ def home_document(environ: Mapping[str, str]) -> dict[str, object]:
         ]
         return doc
 
-    summary = _config_summary(cfg)
+    summary = _config_summary(cfg, origin_only=True)
     del summary["config_path"]
     doc["config"] = summary
     if cfg.device_key is None:
@@ -292,7 +296,7 @@ def _deliver_message(
 
     doc: dict[str, object] = {
         "status": status_label,
-        "server": cfg.server.display_url,
+        "server": cfg.server.url,
         "encrypted": encrypted,
         "help": [
             f"{PROG} doctor -- check configuration and server reachability",

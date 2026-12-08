@@ -45,4 +45,4 @@ Use `bark-axi test` only when the user explicitly asks to verify push delivery t
 
 Normal output is one TOON document on stdout. Bare `--version`, `-v`, and `-V` print a single version line.
 
-Exit codes: `0` success, `1` configuration/network/server failure, `2` invalid command usage. Errors contain an `error` message and a `help` array of corrective commands on stdout. Doctor reports `problem_count`, including zero. Server addresses display the origin and configured keys are redacted.
+Exit codes: `0` success, `1` configuration/network/server failure, `2` invalid command usage. Errors contain an `error` message and a `help` array of corrective commands on stdout. Doctor reports `problem_count`, including zero. `config`, `doctor`, `send`, and `test` show the full configured server URL, including any base path; the bare home view and `context` show only the origin. Configured keys are redacted.

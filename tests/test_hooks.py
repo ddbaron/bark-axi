@@ -324,7 +324,7 @@ def test_context_missing_config_skips_network(
     run_cli: Callable[..., subprocess.CompletedProcess[str]],
     fake_bark: FakeBarkServer,
 ) -> None:
-    proc = run_cli("context", env_overrides={"BARK_AXI_SERVER": fake_bark.url})
+    proc = run_cli("context", env_overrides={"BARK_AXI_SERVER": f"{fake_bark.url}/bark"})
     assert proc.returncode == 0
     assert decode_toon(proc.stdout) == {
         "tool": "bark-axi",
