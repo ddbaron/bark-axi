@@ -367,6 +367,40 @@ def test_setup_follows_symlinked_user_config(tmp_path: Path) -> None:
     assert not (opencode_dir / "plugins" / "bark-axi.js").exists()
 
 
+def test_opencode_user_scope_honors_opencode_config_dir(tmp_path: Path) -> None:
+    project, home, env, executable = _hook_environment(tmp_path)
+    xdg = home / "xdg"
+    custom = tmp_path / "custom-opencode"
+    xdg_env = {**env, "XDG_CONFIG_HOME": str(xdg)}
+    custom_env = {**xdg_env, "OPENCODE_CONFIG_DIR": str(custom)}
+
+    xdg_install = decode_toon(_setup(executable, project, xdg_env, "--user").stdout)
+    assert xdg_install["opencode"] == "installed"
+    xdg_plugin = xdg / "opencode" / "plugins" / "bark-axi.js"
+    assert xdg_plugin.is_file()
+    assert not (home / ".config" / "opencode" / "plugins" / "bark-axi.js").exists()
+
+    xdg_status = decode_toon(_setup(executable, project, xdg_env, "--user", "--status").stdout)
+    assert xdg_status["opencode"] == "installed"
+
+    custom_install = decode_toon(_setup(executable, project, custom_env, "--user").stdout)
+    assert custom_install["opencode"] == "installed"
+    custom_plugin = custom / "plugins" / "bark-axi.js"
+    assert custom_plugin.is_file()
+    assert xdg_plugin.is_file()
+
+    custom_removed = decode_toon(
+        _setup(executable, project, custom_env, "--user", "--uninstall").stdout
+    )
+    assert custom_removed["opencode"] == "missing"
+    assert not custom_plugin.exists()
+    assert xdg_plugin.is_file()
+
+    xdg_removed = decode_toon(_setup(executable, project, xdg_env, "--user", "--uninstall").stdout)
+    assert xdg_removed["opencode"] == "missing"
+    assert not xdg_plugin.exists()
+
+
 @pytest.mark.skipif(
     os.name != "posix" or os.geteuid() == 0,
     reason="requires POSIX directory permissions without root",

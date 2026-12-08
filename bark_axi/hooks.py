@@ -281,7 +281,16 @@ def run_setup(
     codex_dir = Path(codex_home).expanduser() if codex_home else root / ".codex"
     claude_home = environ.get("CLAUDE_CONFIG_DIR") if user else None
     claude_dir = Path(claude_home).expanduser() if claude_home else root / ".claude"
-    opencode_dir = root / ".config" / "opencode" if user else root / ".opencode"
+    opencode_home = environ.get("OPENCODE_CONFIG_DIR") if user else None
+    xdg_home = environ.get("XDG_CONFIG_HOME") if user else None
+    if opencode_home:
+        opencode_dir = Path(opencode_home).expanduser()
+    elif xdg_home:
+        opencode_dir = Path(xdg_home).expanduser() / "opencode"
+    elif user:
+        opencode_dir = root / ".config" / "opencode"
+    else:
+        opencode_dir = root / ".opencode"
     paths = {
         "claude_code": claude_dir / "settings.json",
         "codex": codex_dir / "hooks.json",
