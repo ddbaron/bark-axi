@@ -19,6 +19,7 @@ from .contracts import (
     OPERATION_TIMEOUT_SECONDS,
     PROG,
     CliError,
+    ExitCode,
     ServerEndpoint,
     failure,
 )
@@ -37,10 +38,14 @@ class BarkResponse:
     timestamp: int | None
 
 
-def _timeout_error(endpoint: ServerEndpoint) -> CliError:
-    seconds = int(OPERATION_TIMEOUT_SECONDS)
-    return failure(
-        f"Bark server {endpoint.url} did not respond within {seconds} seconds (timeout).",
+class BarkTimeout(CliError):
+    """A transport operation exceeded its deadline."""
+
+
+def _timeout_error(endpoint: ServerEndpoint, seconds: float) -> BarkTimeout:
+    return BarkTimeout(
+        ExitCode.FAILURE,
+        f"Bark server {endpoint.url} did not respond within {seconds:g} seconds (timeout).",
         f"Check network connectivity and run {PROG} doctor.",
     )
 
@@ -71,6 +76,7 @@ def _translate_http_error(
     status: int,
     bark_message: str | None,
     *,
+    request_path: str,
     from_body: bool = False,
 ) -> CliError:
     label = f"Bark response code {status}" if from_body else f"HTTP {status}"
@@ -105,7 +111,7 @@ def _translate_http_error(
         )
     if status == 404:
         return failure(
-            f"Bark endpoint not found on {endpoint.url} ({label}).",
+            f"Bark endpoint not found on {endpoint.url} for request {request_path} ({label}).",
             f"Verify the server URL with {PROG} config --server <url> and run {PROG} doctor.",
         )
     if status in (408, 504):
@@ -244,7 +250,7 @@ def _request_json(
     except CliError:
         raise
     except TimeoutError:
-        raise _timeout_error(endpoint) from None
+        raise _timeout_error(endpoint, timeout_seconds) from None
     except ssl.SSLError:
         raise _tls_error(endpoint) from None
     except (http.client.RemoteDisconnected, OSError):
@@ -264,13 +270,15 @@ def _request_json(
     bark_timestamp = parsed[2] if parsed is not None else None
 
     if status != 200:
-        raise _translate_http_error(endpoint, status, bark_message)
+        raise _translate_http_error(endpoint, status, bark_message, request_path=full_path)
 
     if parsed is None or bark_code is None:
         raise _unusable_response_error(endpoint)
 
     if bark_code != 200:
-        raise _translate_http_error(endpoint, bark_code, bark_message, from_body=True)
+        raise _translate_http_error(
+            endpoint, bark_code, bark_message, request_path=full_path, from_body=True
+        )
 
     return BarkResponse(
         http_status=status,

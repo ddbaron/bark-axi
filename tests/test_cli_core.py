@@ -10,7 +10,7 @@ from pathlib import Path
 
 from bark_axi._version import VERSION
 
-from .conftest import decode_toon
+from .conftest import FakeBarkServer, decode_toon
 
 
 def test_version_flags_print_bare_version(
@@ -81,7 +81,7 @@ def test_root_help_and_subcommand_help(
     assert "usage" in root_doc
     assert isinstance(root_doc["commands"], list)
 
-    for cmd in ("send", "config", "doctor", "test"):
+    for cmd in ("send", "config", "doctor", "test", "setup", "context"):
         proc = run_cli(cmd, "--help")
         assert proc.returncode == 0
         doc = decode_toon(proc.stdout)
@@ -175,3 +175,48 @@ def test_unknown_command_and_flags_fail_with_exit_2(
 
     extra_version = run_cli("--version", "extra")
     assert extra_version.returncode == 2
+
+
+def test_home_hides_private_server_route_and_rejects_url_credentials(
+    run_cli: Callable[..., subprocess.CompletedProcess[str]],
+) -> None:
+    from uuid import uuid4
+
+    marker = uuid4().hex
+    home = run_cli(env_overrides={"BARK_AXI_SERVER": f"https://example.test/{marker}"})
+    assert home.returncode == 0
+    assert marker not in home.stdout + home.stderr
+    assert decode_toon(home.stdout)["config"]["server"] == "https://example.test"
+
+    invalid = run_cli("config", "--server", f"https://{marker}@example.test")
+    assert invalid.returncode == 2
+    assert marker not in invalid.stdout + invalid.stderr
+    error = decode_toon(invalid.stdout)
+    assert "no username or password" in error["error"]
+    assert isinstance(error["help"], list)
+
+
+def test_reverse_proxy_base_path_typo_is_visible_in_diagnostics(
+    run_cli: Callable[..., subprocess.CompletedProcess[str]],
+) -> None:
+    proxied = FakeBarkServer(base_path="/bark")
+    try:
+        typo = proxied.url.removesuffix("/bark") + "/brk"
+        config = decode_toon(run_cli("config", env_overrides={"BARK_AXI_SERVER": typo}).stdout)
+        assert config["server"] == typo
+
+        env = {"BARK_AXI_SERVER": typo, "BARK_AXI_DEVICE_KEY": "proxy-key"}
+        doctor = run_cli("doctor", env_overrides=env)
+        assert doctor.returncode == 1
+        doctor_doc = decode_toon(doctor.stdout)
+        assert doctor_doc["server"] == typo
+        assert typo in str(doctor_doc["error"])
+        assert "/brk/ping" in str(doctor_doc["error"])
+
+        send = run_cli("send", "hello", env_overrides=env)
+        assert send.returncode == 1
+        send_doc = decode_toon(send.stdout)
+        assert typo in str(send_doc["error"])
+        assert "/brk/push" in str(send_doc["error"])
+    finally:
+        proxied.close()

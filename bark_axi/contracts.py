@@ -71,6 +71,11 @@ class ServerEndpoint:
     is_loopback: bool
     source: str  # "env" | "config" | "default"
 
+    @property
+    def display_url(self) -> str:
+        """Display the origin without a potentially private proxy route."""
+        return self.url.removesuffix(self.base_path)
+
 
 @dataclass(frozen=True)
 class SecretValue:

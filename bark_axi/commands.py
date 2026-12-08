@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import re
+import shlex
 import sys
 import unicodedata
 import urllib.parse
@@ -10,7 +12,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import TextIO
 
-from . import config, crypto, transport
+from . import config, crypto, output, transport
 from .contracts import (
     DEVICE_KEY_ENV,
     MAX_CONFIG_BYTES,
@@ -33,6 +35,10 @@ _LEVEL_HINTS = {
     "normal": "active",
     "silent": "passive",
 }
+
+
+_PING_PREVIEW_CHARS = 500
+_PING_URL = re.compile(r"https?://[^\s<>]+", re.IGNORECASE)
 
 
 def executable_path() -> str:
@@ -123,11 +129,15 @@ def _validate_badge(raw: str) -> int:
     )
 
 
-def _config_summary(cfg: ResolvedConfig) -> dict[str, object]:
+def _config_summary(
+    cfg: ResolvedConfig,
+    *,
+    origin_only: bool = False,
+) -> dict[str, object]:
     summary: dict[str, object] = {
         "config_path": config.display_path(cfg.config_path),
         "config_exists": cfg.config_exists,
-        "server": cfg.server.url,
+        "server": cfg.server.display_url if origin_only else cfg.server.url,
         "server_source": cfg.server.source,
         "device_key": (
             f"configured ({cfg.device_key.source})" if cfg.device_key is not None else "missing"
@@ -161,12 +171,15 @@ def home_document(environ: Mapping[str, str]) -> dict[str, object]:
             "detail": err.message,
         }
         doc["help"] = [
-            f"{PROG} doctor -- diagnose configuration and server connectivity",
+            err.help_line,
+            f"{PROG} doctor --offline -- diagnose local configuration",
             f"{PROG} config --help -- configure server, device key, and optional encryption",
         ]
         return doc
 
-    doc["config"] = _config_summary(cfg)
+    summary = _config_summary(cfg, origin_only=True)
+    del summary["config_path"]
+    doc["config"] = summary
     if cfg.device_key is None:
         doc["help"] = [
             f"{PROG} config --device-key-stdin -- save your Bark device key (0600)",
@@ -285,6 +298,10 @@ def _deliver_message(
         "status": status_label,
         "server": cfg.server.url,
         "encrypted": encrypted,
+        "help": [
+            f"{PROG} doctor -- check configuration and server reachability",
+            f"{PROG} send --help -- see notification options",
+        ],
     }
     if cipher_name is not None:
         doc["cipher"] = cipher_name
@@ -439,19 +456,35 @@ def run_doctor(
             problems.append(err.message)
             help_hints.append(err.help_line)
         else:
-            doc["server_reachability"] = f"reachable ({ping.message})"
+            secrets = config.collect_secrets(environ)
+            if cfg.server.base_path:
+                secrets = (*secrets, cfg.server.base_path)
+            # A server message can include a URL with private request data.
+            message = _PING_URL.sub("[REDACTED URL]", ping.message)
+            preview = output.redact(message, secrets)
+            assert isinstance(preview, str)
+            if "--full" not in parsed.switches and len(preview) > _PING_PREVIEW_CHARS:
+                doc["ping_message_original_chars"] = len(ping.message)
+                preview = preview[:_PING_PREVIEW_CHARS] + "..."
+                help_hints.append(f"Run {PROG} doctor --full for the complete ping message.")
+            doc["server_reachability"] = f"reachable ({preview})"
 
+    doc["problem_count"] = len(problems)
     if problems:
         doc["status"] = "error"
         doc["error"] = " ".join(problems)
-        doc["help"] = help_hints[0]
+        doc["help"] = help_hints
         return doc, ExitCode.FAILURE
 
     doc["status"] = "ok"
     doc["push_sent"] = False
     if cfg.config_mode_ok is False:
-        cfg_disp = config.display_path(cfg.config_path)
-        doc["help"] = f"Restrict config permissions with: chmod 600 {cfg_disp}"
+        help_hints.append(
+            f"Restrict config permissions with: chmod 600 {shlex.quote(str(cfg.config_path))}"
+        )
+    if offline:
+        help_hints.append(f"Run {PROG} doctor to check server reachability without sending a push.")
     else:
-        doc["help"] = f"Run {PROG} test to verify end-to-end delivery to your iPhone."
+        help_hints.append(f"Run {PROG} test to verify end-to-end delivery to your iPhone.")
+    doc["help"] = help_hints
     return doc, ExitCode.OK

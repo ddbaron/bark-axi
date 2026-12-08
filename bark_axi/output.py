@@ -51,8 +51,8 @@ def encode_document(document: Mapping[str, object], secrets: tuple[str, ...] = (
 
 
 def error_document(error: CliError) -> dict[str, object]:
-    """Structured error document with scalar error and corrective help."""
-    return {"error": error.message, "help": error.help_line}
+    """Structured error document with a message and corrective next steps."""
+    return {"error": error.message, "help": [error.help_line]}
 
 
 def write_document(

@@ -4,7 +4,7 @@ Agent-ergonomic (AXI) CLI for sending iPhone push notifications through [Bark](h
 
 `bark-axi` is a Python 3.11+ command-line tool designed for autonomous agents, scripts, and operators. It keeps your Bark device key and optional AES encryption key in a `0600` user config file (or environment variables) so agents never see or repeat credentials, emits compact [TOON](https://toonformat.dev/) output on stdout, and translates errors into structured, actionable responses.
 
-There are no ambient session hooks or plugins required. Agents load the bundled skill at `.agents/skills/bark-axi/SKILL.md` on demand and invoke `bark-axi` from the shell.
+Agents load the bundled skill at `.agents/skills/bark-axi/SKILL.md` when a task calls for a push. Bare `bark-axi` shows local readiness and next steps without a network request. For session-start readiness, opt in to the Claude Code, Codex, or OpenCode integration.
 
 ## Install
 
@@ -25,6 +25,21 @@ Install the agent skill (optional):
 ```sh
 npx skills add ddbaron/bark-axi --skill bark-axi
 ```
+
+## Session-start readiness
+
+Run from your project root to opt in for the current project. Add `--user` to use user-level settings.
+
+```sh
+bark-axi setup hooks --dry-run
+bark-axi setup hooks
+bark-axi setup hooks --status
+bark-axi setup hooks --uninstall
+```
+
+The installer adds only the Bark integration: a `SessionStart` hook in Claude Code's `.claude/settings.json`, a `SessionStart` hook in Codex's `.codex/hooks.json`, and a managed plugin at OpenCode's `.opencode/plugins/bark-axi.js`. With `--user`, the same files live under `~/.claude`, `~/.codex`, and OpenCode's config directory: `OPENCODE_CONFIG_DIR`, else `$XDG_CONFIG_HOME/opencode`, else `~/.config/opencode`. `CLAUDE_CONFIG_DIR` and `CODEX_HOME` override the Claude Code and Codex locations. Run the install command again to repair a moved executable or a stale plugin. An unchanged install reports `changed: false`. An unmanaged file at the OpenCode plugin path is reported as `conflict` by `--status`, refused by install, and left untouched by `--uninstall`. In Codex, review and trust the new or repaired definition through `/hooks`. Current Codex enables hooks by default. If you disabled hooks, enable `[features].hooks` in Codex first. Restart OpenCode after an install or repair so it loads the plugin. With `--user`, symlinked configuration files and directories are followed and updated in place, so dotfile-managed configs work. Project-scope setup refuses a symlinked target and leaves it untouched.
+
+`bark-axi context` is the command run at session start. It emits one compact TOON block with configuration status, server origin, and readiness. With a device key configured, it checks `GET /ping` with a two-second budget and exits successfully even if Bark is unavailable. The probe sends no push and records no activity.
 
 ## Setup
 
@@ -116,6 +131,9 @@ bark-axi doctor
 # Local-only check without network access
 bark-axi doctor --offline
 
+# Show a complete redacted ping message
+bark-axi doctor --full
+
 # Explicit test send
 bark-axi test
 ```
@@ -133,6 +151,8 @@ If you send sensitive operational details, either:
 
 - **stdout**: compact TOON document (or bare version string for `--version`, `-v`, `-V`)
 - **stderr**: empty on normal operation
+- **Next steps**: responses with follow-up commands include a `help` array, including errors.
+- **Diagnostics**: `doctor` reports `problem_count`, including zero. Ping messages over the 500-character preview include `ping_message_original_chars` and a `doctor --full` hint. `config`, `doctor`, `send`, and `test` show the full configured server URL, including any base path; the bare home view and `context` show only the origin. Configured keys are redacted.
 - **Exit codes**: `0` success, `1` configuration/network/server failure, `2` usage error
 
 ## Development

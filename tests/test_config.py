@@ -130,6 +130,22 @@ def test_env_vars_override_config_file(
     assert "dynamic (random per push)" in str(doc["encryption"])
 
 
+def test_device_key_in_server_url_is_redacted(
+    run_cli: Callable[..., subprocess.CompletedProcess[str]],
+) -> None:
+    key = "secret-key-in-path-123"
+    proc = run_cli(
+        "config",
+        env_overrides={
+            "BARK_AXI_SERVER": f"https://bark.example.com/{key}",
+            "BARK_AXI_DEVICE_KEY": key,
+        },
+    )
+    assert proc.returncode == 0
+    assert key not in proc.stdout
+    assert "[REDACTED]" in str(decode_toon(proc.stdout)["server"])
+
+
 def test_clear_encryption(
     run_cli: Callable[..., subprocess.CompletedProcess[str]],
     tmp_path: Path,
