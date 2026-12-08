@@ -185,6 +185,39 @@ def decode_toon(text: str) -> dict[str, Any]:
     return decoded
 
 
+def _hook_environment(tmp_path: Path) -> tuple[Path, Path, dict[str, str], Path]:
+    project = tmp_path / "project"
+    project.mkdir()
+    home = tmp_path / "home"
+    home.mkdir()
+    env = {
+        "HOME": str(home),
+        "PATH": os.defpath,
+        "BARK_AXI_CONFIG": str(home / "config.json"),
+    }
+    return project, home, env, Path(sys.executable).with_name("bark-axi")
+
+
+def _setup(
+    executable: Path,
+    project: Path,
+    env: dict[str, str],
+    *args: str,
+    check: bool = True,
+) -> subprocess.CompletedProcess[str]:
+    proc = subprocess.run(
+        [str(executable), "setup", "hooks", *args],
+        cwd=project,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    if check:
+        assert proc.returncode == 0, proc.stdout
+    return proc
+
+
 def decrypt_ciphertext(ciphertext_b64: str, key: str, iv: str) -> dict[str, Any]:
     raw_ciphertext = base64.b64decode(ciphertext_b64, validate=True)
     cipher = Cipher(algorithms.AES(key.encode("utf-8")), modes.CBC(iv.encode("utf-8")))

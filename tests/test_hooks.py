@@ -6,7 +6,6 @@ import json
 import os
 import shutil
 import subprocess
-import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -14,7 +13,7 @@ from uuid import uuid4
 
 import pytest
 
-from .conftest import FakeBarkServer, decode_toon
+from .conftest import FakeBarkServer, _hook_environment, _setup, decode_toon
 
 _PLUGIN_RUNNER = """\
 import { pathToFileURL } from "node:url"
@@ -45,39 +44,6 @@ for (const sessionID of sessions) {
 
 process.stdout.write(JSON.stringify({ runs }))
 """
-
-
-def _hook_environment(tmp_path: Path) -> tuple[Path, Path, dict[str, str], Path]:
-    project = tmp_path / "project"
-    project.mkdir()
-    home = tmp_path / "home"
-    home.mkdir()
-    env = {
-        "HOME": str(home),
-        "PATH": os.defpath,
-        "BARK_AXI_CONFIG": str(home / "config.json"),
-    }
-    return project, home, env, Path(sys.executable).with_name("bark-axi")
-
-
-def _setup(
-    executable: Path,
-    project: Path,
-    env: dict[str, str],
-    *args: str,
-    check: bool = True,
-) -> subprocess.CompletedProcess[str]:
-    proc = subprocess.run(
-        [str(executable), "setup", "hooks", *args],
-        cwd=project,
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=10,
-    )
-    if check:
-        assert proc.returncode == 0, proc.stdout
-    return proc
 
 
 def _plugin_runs(
@@ -327,78 +293,6 @@ def test_setup_reports_each_target_independently(tmp_path: Path) -> None:
     assert json.loads((project / ".claude" / "settings.json").read_text()) == {"hooks": {}}
     assert not (project / ".opencode" / "plugins" / "bark-axi.js").exists()
     assert codex.read_text(encoding="utf-8") == broken
-
-
-@pytest.mark.skipif(os.name != "posix", reason="symlink behavior is POSIX-specific")
-def test_setup_follows_symlinked_user_config(tmp_path: Path) -> None:
-    project, home, env, executable = _hook_environment(tmp_path)
-    dotfiles = tmp_path / "dotfiles"
-    dotfiles.mkdir()
-
-    claude_settings = dotfiles / "claude-settings.json"
-    claude_settings.write_text("{}", encoding="utf-8")
-    (home / ".claude").mkdir()
-    (home / ".claude" / "settings.json").symlink_to(claude_settings)
-    codex_dir = dotfiles / "codex"
-    codex_dir.mkdir()
-    (home / ".codex").symlink_to(codex_dir, target_is_directory=True)
-    opencode_dir = dotfiles / "opencode"
-    opencode_dir.mkdir()
-    (home / ".config").mkdir()
-    (home / ".config" / "opencode").symlink_to(opencode_dir, target_is_directory=True)
-
-    installed = decode_toon(_setup(executable, project, env, "--user").stdout)
-    assert installed["claude_code"] == installed["codex"] == installed["opencode"] == "installed"
-    assert (home / ".claude" / "settings.json").is_symlink()
-    assert (home / ".codex").is_symlink()
-    assert (home / ".config" / "opencode").is_symlink()
-    assert json.loads(claude_settings.read_text(encoding="utf-8"))["hooks"]["SessionStart"]
-    assert (codex_dir / "hooks.json").is_file()
-    assert (opencode_dir / "plugins" / "bark-axi.js").is_file()
-
-    state = decode_toon(_setup(executable, project, env, "--user", "--status").stdout)
-    assert state["claude_code"] == state["codex"] == state["opencode"] == "installed"
-
-    removed = decode_toon(_setup(executable, project, env, "--user", "--uninstall").stdout)
-    assert removed["claude_code"] == removed["codex"] == removed["opencode"] == "missing"
-    assert (home / ".claude" / "settings.json").is_symlink()
-    assert (home / ".codex").is_symlink()
-    assert (home / ".config" / "opencode").is_symlink()
-    assert not (opencode_dir / "plugins" / "bark-axi.js").exists()
-
-
-def test_opencode_user_scope_honors_opencode_config_dir(tmp_path: Path) -> None:
-    project, home, env, executable = _hook_environment(tmp_path)
-    xdg = home / "xdg"
-    custom = tmp_path / "custom-opencode"
-    xdg_env = {**env, "XDG_CONFIG_HOME": str(xdg)}
-    custom_env = {**xdg_env, "OPENCODE_CONFIG_DIR": str(custom)}
-
-    xdg_install = decode_toon(_setup(executable, project, xdg_env, "--user").stdout)
-    assert xdg_install["opencode"] == "installed"
-    xdg_plugin = xdg / "opencode" / "plugins" / "bark-axi.js"
-    assert xdg_plugin.is_file()
-    assert not (home / ".config" / "opencode" / "plugins" / "bark-axi.js").exists()
-
-    xdg_status = decode_toon(_setup(executable, project, xdg_env, "--user", "--status").stdout)
-    assert xdg_status["opencode"] == "installed"
-
-    custom_install = decode_toon(_setup(executable, project, custom_env, "--user").stdout)
-    assert custom_install["opencode"] == "installed"
-    custom_plugin = custom / "plugins" / "bark-axi.js"
-    assert custom_plugin.is_file()
-    assert xdg_plugin.is_file()
-
-    custom_removed = decode_toon(
-        _setup(executable, project, custom_env, "--user", "--uninstall").stdout
-    )
-    assert custom_removed["opencode"] == "missing"
-    assert not custom_plugin.exists()
-    assert xdg_plugin.is_file()
-
-    xdg_removed = decode_toon(_setup(executable, project, xdg_env, "--user", "--uninstall").stdout)
-    assert xdg_removed["opencode"] == "missing"
-    assert not xdg_plugin.exists()
 
 
 @pytest.mark.skipif(

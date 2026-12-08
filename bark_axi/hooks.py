@@ -261,6 +261,22 @@ def _write_plugin(path: Path, source: str | None) -> None:
         ) from None
 
 
+def _target_path(path: Path, root: Path, user: bool) -> Path:
+    if user:
+        return Path(os.path.realpath(path))
+    current = path
+    while current != root and current.parent != current:
+        if current.is_symlink():
+            raise failure(
+                "Refusing to follow a symbolic link in project scope: "
+                f"{config.display_path(current)}.",
+                "Replace the link with a regular file or directory, then rerun "
+                f"{PROG} setup hooks.",
+            )
+        current = current.parent
+    return path
+
+
 def run_setup(
     parsed: ParsedCommand, environ: Mapping[str, str]
 ) -> tuple[dict[str, object], ExitCode]:
@@ -296,7 +312,6 @@ def run_setup(
         "codex": codex_dir / "hooks.json",
         "opencode": opencode_dir / "plugins" / _PLUGIN_FILE,
     }
-    paths = {name: Path(os.path.realpath(path)) for name, path in paths.items()}
     action = (
         "status"
         if "--status" in switches
@@ -318,6 +333,7 @@ def run_setup(
     would_change = False
     for name, path in paths.items():
         try:
+            path = _target_path(path, root, user)
             payload, state, target_changed = (
                 _plan_plugin(path, plugin, action)
                 if name == "opencode"
