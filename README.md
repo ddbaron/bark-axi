@@ -20,22 +20,22 @@ or with `pipx`:
 pipx install bark-axi
 ```
 
-Or install the pinned `v0.1.3` release directly from GitHub:
+Or install the pinned `v0.1.4` release directly from GitHub:
 
 ```sh
-uv tool install 'git+https://github.com/ddbaron/bark-axi@v0.1.3'
+uv tool install 'git+https://github.com/ddbaron/bark-axi@v0.1.4'
 ```
 
 or with `pipx`:
 
 ```sh
-pipx install 'git+https://github.com/ddbaron/bark-axi@v0.1.3'
+pipx install 'git+https://github.com/ddbaron/bark-axi@v0.1.4'
 ```
 
 Install the agent skill (optional):
 
 ```sh
-npx skills add https://github.com/ddbaron/bark-axi/tree/v0.1.3/.agents/skills/bark-axi --skill bark-axi
+npx skills add https://github.com/ddbaron/bark-axi/tree/v0.1.4/.agents/skills/bark-axi --skill bark-axi
 ```
 
 ## Session-start readiness
