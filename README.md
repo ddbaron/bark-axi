@@ -8,7 +8,19 @@ Agents load the bundled skill at `.agents/skills/bark-axi/SKILL.md` when a task 
 
 ## Install
 
-Install from GitHub with `uv` or `pipx` (Python 3.11+ required):
+Install with `uv` or `pipx` (Python 3.11+ required). Stable releases are published to PyPI:
+
+```sh
+uv tool install bark-axi
+```
+
+or with `pipx`:
+
+```sh
+pipx install bark-axi
+```
+
+Or install the pinned `v0.1.3` release directly from GitHub:
 
 ```sh
 uv tool install 'git+https://github.com/ddbaron/bark-axi@v0.1.3'
