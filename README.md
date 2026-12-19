@@ -11,19 +11,19 @@ Agents load the bundled skill at `.agents/skills/bark-axi/SKILL.md` when a task 
 Install from GitHub with `uv` or `pipx` (Python 3.11+ required):
 
 ```sh
-uv tool install 'git+https://github.com/ddbaron/bark-axi@v0.1.2'
+uv tool install 'git+https://github.com/ddbaron/bark-axi@v0.1.3'
 ```
 
 or with `pipx`:
 
 ```sh
-pipx install 'git+https://github.com/ddbaron/bark-axi@v0.1.2'
+pipx install 'git+https://github.com/ddbaron/bark-axi@v0.1.3'
 ```
 
 Install the agent skill (optional):
 
 ```sh
-npx skills add https://github.com/ddbaron/bark-axi/tree/v0.1.2/.agents/skills/bark-axi --skill bark-axi
+npx skills add https://github.com/ddbaron/bark-axi/tree/v0.1.3/.agents/skills/bark-axi --skill bark-axi
 ```
 
 ## Session-start readiness
