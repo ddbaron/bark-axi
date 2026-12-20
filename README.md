@@ -1,5 +1,7 @@
 # bark-axi
 
+[![PyPI](https://img.shields.io/pypi/v/bark-axi)](https://pypi.org/project/bark-axi/)
+
 Agent-ergonomic (AXI) CLI for sending iPhone push notifications through [Bark](https://github.com/Finb/Bark).
 
 `bark-axi` is a Python 3.11+ command-line tool designed for autonomous agents, scripts, and operators. It keeps your Bark device key and optional AES encryption key in a `0600` user config file (or environment variables) so agents never see or repeat credentials, emits compact [TOON](https://toonformat.dev/) output on stdout, and translates errors into structured, actionable responses.
@@ -8,7 +10,7 @@ Agents load the bundled skill at `.agents/skills/bark-axi/SKILL.md` when a task 
 
 ## Install
 
-Install with `uv` or `pipx` (Python 3.11+ required). Stable releases are published to PyPI:
+Install with `uv` or `pipx` (Python 3.11+ required). Stable releases are published to [PyPI](https://pypi.org/project/bark-axi/):
 
 ```sh
 uv tool install bark-axi
